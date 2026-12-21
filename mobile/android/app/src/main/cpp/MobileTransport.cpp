@@ -260,6 +260,7 @@ namespace osmium::mobile
         m_ActiveSock.store(-1, std::memory_order_release);
         m_UdpConnected.store(false, std::memory_order_release);
         m_PunchAttemptCount = 0;
+        m_ConnectEstablishedAtMs.store(0, std::memory_order_release);
         CloseExtraSockets();
         CloseExtraV6Sockets();
         if (s4 >= 0) ::close(s4);
@@ -322,6 +323,7 @@ namespace osmium::mobile
         m_PeerAddrLen = sizeof(peer);
         m_ActiveSock.store(m_Sock4);
         m_UdpConnected.store(true);
+        m_ConnectEstablishedAtMs.store(NowMillis(), std::memory_order_release);
         m_LastAuthRxMs.store(NowMillis());
         m_Route.store(static_cast<int32_t>(TransportRoute::LanIPv4));
         m_Connected.store(true);
@@ -2129,6 +2131,7 @@ namespace osmium::mobile
         m_PeerAddrLen = bestPeerLen;
         m_Route.store(RouteFromTier(bestTier), std::memory_order_release);
         m_Connected.store(true, std::memory_order_release);
+        m_ConnectEstablishedAtMs.store(NowMillis(), std::memory_order_release);
 
         if (bestSock == m_Sock4 && m_Sock6 >= 0) { ::close(m_Sock6); m_Sock6 = -1; }
         else if (bestSock == m_Sock6 && m_Sock4 >= 0) { ::close(m_Sock4); m_Sock4 = -1; }
@@ -2179,6 +2182,7 @@ namespace osmium::mobile
         m_Sock6 = -1;
         m_ActiveSock.store(-1, std::memory_order_release);
         m_UdpConnected.store(false, std::memory_order_release);
+        m_ConnectEstablishedAtMs.store(NowMillis(), std::memory_order_release);
         m_PunchAttemptCount = 0;
         CloseExtraSockets();
         CloseExtraV6Sockets();
@@ -2964,8 +2968,12 @@ namespace osmium::mobile
     {
         if (m_LanOnly) return;
         constexpr uint64_t kMigrationSilenceMs = 1500;
+        constexpr uint64_t kInitialConnectionGraceMs = 6000;
         if (!m_EncryptionEnabled.load(std::memory_order_acquire) ||
             !m_UdpConnected.load(std::memory_order_acquire)) return;
+        const uint64_t establishedAt = m_ConnectEstablishedAtMs.load(std::memory_order_acquire);
+        if (establishedAt != 0 && nowMs >= establishedAt &&
+            nowMs - establishedAt < kInitialConnectionGraceMs) return;
         const uint64_t lastMs = m_LastAuthRxMs.load(std::memory_order_relaxed);
         if (lastMs == 0 || nowMs < lastMs || nowMs - lastMs < kMigrationSilenceMs) return;
 
@@ -3038,9 +3046,12 @@ namespace osmium::mobile
         // Keep probes unconnected until the first session packet. Disconnecting
         // a UDP socket during handoff can release its verified ephemeral port.
         if (m_QualityProbe) return;
+        const bool wasUdpConnected = m_UdpConnected.load(std::memory_order_acquire);
         if (::connect(sock, reinterpret_cast<const sockaddr*>(&from), fromLen) == 0)
         {
             m_UdpConnected.store(true, std::memory_order_release);
+            if (!wasUdpConnected)
+                m_ConnectEstablishedAtMs.store(NowMillis(), std::memory_order_release);
         }
         if (changed)
         {
@@ -3815,6 +3826,7 @@ namespace osmium::mobile
         m_UdpConnected.store(probe.m_UdpConnected.load(), std::memory_order_release);
         m_LastAuthRxMs.store(NowMillis(), std::memory_order_relaxed);
         m_ActiveSock.store(wonSock, std::memory_order_release);
+        m_ConnectEstablishedAtMs.store(NowMillis(), std::memory_order_release);
         const auto now = NowMillis();
         m_DirectPathChangedAt.store(now, std::memory_order_release);
         if (fromRoute == static_cast<int32_t>(TransportRoute::CloudRelay))

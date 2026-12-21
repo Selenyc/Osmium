@@ -46,6 +46,8 @@ const Duration strictModeGrace = Duration(seconds: 2);
 const _videoRecoveryLossMs = 2000;
 const _verifiedIpv4StandbyGraceMs = 750;
 const _videoRelayRetryMs = 4000;
+const _automaticSuperScreenDiscoveryTimeout = Duration(seconds: 2);
+const _automaticSuperScreenSwitchTimeout = Duration(seconds: 20);
 
 typedef DisplaySwitchState = ({int target, bool ready, Offset? entrySide});
 
@@ -481,6 +483,15 @@ class RemoteSessionController extends ChangeNotifier {
   int _nextSuperScreenRequest = 0;
   int _pendingSuperScreenRequest = 0;
   Timer? _superScreenTimeout;
+  int _automaticSuperScreenRequest = 0;
+  bool _automaticSuperScreenPreparing = false;
+  bool _automaticSuperScreenAwaitingPostSwitchFrame = false;
+  bool _automaticFirstFrameReceived = false;
+  Timer? _automaticSuperScreenDiscoveryTimer;
+  Timer? _automaticSuperScreenTimeout;
+  Timer? _automaticSuperScreenFrameGateTimer;
+  ({int width, int height, int refreshRate})? _automaticSuperScreenTarget;
+  int _automaticSuperScreenBaselineFirstFrameId = 0;
 
   HostSessionVirtualDisplayDto? get superScreen {
     final display = _hostStatus.sessionVirtualDisplay;
@@ -496,7 +507,9 @@ class RemoteSessionController extends ChangeNotifier {
 
   bool get canChangeSuperScreen =>
       _phase == SessionPhase.streaming && _sessionHandle != null &&
-      !_disposed && !_cancelling && !superScreenPending &&
+      !_disposed && !_cancelling && !_automaticSuperScreenPreparing &&
+      !_automaticSuperScreenAwaitingPostSwitchFrame &&
+      !superScreenPending &&
       superScreen != null;
 
   HostDisplayScaleDto? _hostDisplayScale;
@@ -830,6 +843,7 @@ class RemoteSessionController extends ChangeNotifier {
     _micGenerationAtConnect = _micGeneration;
     _hostStatus = const HostSessionStatusDto();
     _clearSuperScreenRequest();
+    _clearAutomaticSuperScreenState();
     _pinAutofill?.stop();
     _pinAutofill = null;
     _shownWindowsFpsLimit = null;
@@ -1718,6 +1732,7 @@ class RemoteSessionController extends ChangeNotifier {
     _sessionRelayToken = sessionToken;
     _relayPreferred = relayOnly;
     _directUpgradeOff = relayOnly;
+    _armAutomaticSuperScreen(req, epoch);
     final overrideDisplayParams = req.extendedDisplay &&
         (effectiveSettings.desiredWidth != extWidth ||
             effectiveSettings.desiredHeight != extHeight ||
@@ -1739,6 +1754,7 @@ class RemoteSessionController extends ChangeNotifier {
       allowAutomaticVideoRecovery: automaticVideoRecovery,
       clipboardSource: source,
     );
+    _maybeStartAutomaticSuperScreen();
 
     unawaited(
       _applyStreamOrientation(
@@ -2647,7 +2663,13 @@ class RemoteSessionController extends ChangeNotifier {
         switch (ev.type) {
           case 1: // FirstFrameRendered
             if (!_hasReceivedFirstFrame) {
-              _onFirstFrameRendered();
+              if (_automaticSuperScreenPreparing ||
+                  _automaticSuperScreenAwaitingPostSwitchFrame) {
+                _automaticFirstFrameReceived = true;
+                _sessionDebugLog?.record('first_frame_waiting_for_auto_super_screen');
+              } else {
+                _onFirstFrameRendered();
+              }
               notifyListeners();
             }
             break;
@@ -2677,6 +2699,7 @@ class RemoteSessionController extends ChangeNotifier {
                   next.bitrateCeilingKbps != prev.bitrateCeilingKbps ||
                   next.encoderBitrateKbps != prev.encoderBitrateKbps;
               _hostStatus = next;
+              _observeAutomaticSuperScreen(next);
               if (next.requiresSecureDesktopInput || next.sessionVirtualDisplay?.exclusive == true) {
                 _cancelDisplaySwitch();
               }
@@ -3717,6 +3740,187 @@ class RemoteSessionController extends ChangeNotifier {
     _pendingSuperScreenRequest = 0;
   }
 
+  bool _canAttemptAutomaticSuperScreen(SessionConnectRequest req) {
+    return Platform.isAndroid &&
+        !_disposed &&
+        !_cancelling &&
+        _sessionHandle != null &&
+        req.sameAccount &&
+        req.lanPeer == null &&
+        !req.extendedDisplay &&
+        !req.viewOnly &&
+        !_viewOnly &&
+        !_viewOnlyLocked &&
+        !_hostStatus.requiresSecureDesktopInput;
+  }
+
+  void _armAutomaticSuperScreen(SessionConnectRequest req, int epoch) {
+    if (!_canAttemptAutomaticSuperScreen(req) || _isStale(epoch)) return;
+    final local = _controllerDisplay;
+    final width = local.width;
+    final height = local.height;
+    final pixels = width * height;
+    if (pixels <= 0) return;
+    final maxFps = HostSessionVirtualDisplayDto.maxPixelsPerSecond ~/ pixels;
+    final refreshRate = min(local.refreshRate, maxFps)
+        .clamp(30, OsmiumConstants.maxStreamFps)
+        .toInt();
+    if (!HostSessionVirtualDisplayDto.isValidSuperMode(width, height, refreshRate)) return;
+
+    _automaticSuperScreenTarget = (
+      width: width,
+      height: height,
+      refreshRate: refreshRate,
+    );
+    _automaticSuperScreenPreparing = true;
+    _automaticSuperScreenAwaitingPostSwitchFrame = false;
+    _automaticFirstFrameReceived = false;
+    _automaticSuperScreenBaselineFirstFrameId = _hostStatus.displayFirstFrameId;
+    _automaticSuperScreenDiscoveryTimer?.cancel();
+    _automaticSuperScreenDiscoveryTimer = Timer(
+      _automaticSuperScreenDiscoveryTimeout,
+      () {
+        if (_automaticSuperScreenPreparing && _automaticSuperScreenRequest == 0) {
+          _completeAutomaticSuperScreen(success: false);
+        }
+      },
+    );
+  }
+
+  void _maybeStartAutomaticSuperScreen() {
+    if (!_automaticSuperScreenPreparing || _automaticSuperScreenRequest != 0 ||
+        _sessionHandle == null || _cancelling || _disposed) {
+      return;
+    }
+    final display = _hostStatus.sessionVirtualDisplay;
+    if (display == null) return;
+    if (!display.superSupported || !display.ready ||
+        _hostStatus.requiresSecureDesktopInput) {
+      _completeAutomaticSuperScreen(success: false);
+      return;
+    }
+    final target = _automaticSuperScreenTarget;
+    if (target == null) {
+      _completeAutomaticSuperScreen(success: false);
+      return;
+    }
+    final id = _nextSuperScreenRequest = (_nextSuperScreenRequest % 0xFFFFFFFF) + 1;
+    if (!engine.setSuperScreen(
+      _sessionHandle,
+      requestId: id,
+      width: target.width,
+      height: target.height,
+      refreshRate: target.refreshRate,
+    )) {
+      _completeAutomaticSuperScreen(success: false);
+      return;
+    }
+    _automaticSuperScreenRequest = id;
+    _automaticSuperScreenDiscoveryTimer?.cancel();
+    _automaticSuperScreenDiscoveryTimer = null;
+    _automaticSuperScreenTimeout?.cancel();
+    _automaticSuperScreenTimeout = Timer(
+      _automaticSuperScreenSwitchTimeout,
+      () => _completeAutomaticSuperScreen(success: false),
+    );
+  }
+
+  void _observeAutomaticSuperScreen(HostSessionStatusDto next) {
+    if (_automaticSuperScreenAwaitingPostSwitchFrame) {
+      final target = _automaticSuperScreenTarget;
+      final display = next.sessionVirtualDisplay;
+      final switchedFrame = _automaticSuperScreenBaselineFirstFrameId == 0
+          ? next.displayFirstFrameId != 0
+          : next.displayFirstFrameId != _automaticSuperScreenBaselineFirstFrameId;
+      if (target != null && display?.exclusive == true && switchedFrame &&
+          display?.width == target.width && display?.height == target.height &&
+          display?.refreshRate == target.refreshRate) {
+        _releaseAutomaticFirstFrameGate();
+      }
+      return;
+    }
+    if (!_automaticSuperScreenPreparing) return;
+    if (_automaticSuperScreenRequest == 0) {
+      if (next.sessionVirtualDisplay != null) _maybeStartAutomaticSuperScreen();
+      return;
+    }
+    final display = next.sessionVirtualDisplay;
+    if (display == null || display.requestId != _automaticSuperScreenRequest) return;
+    final target = _automaticSuperScreenTarget;
+    final ready = target != null &&
+        display.exclusive &&
+        display.result == SessionVirtualDisplayResult.created &&
+        !display.streamFailed &&
+        display.width == target.width &&
+        display.height == target.height &&
+        display.refreshRate == target.refreshRate;
+    if (ready) {
+      _completeAutomaticSuperScreen(success: true);
+    } else if (display.result != SessionVirtualDisplayResult.none) {
+      _completeAutomaticSuperScreen(success: false);
+    }
+  }
+
+  void _completeAutomaticSuperScreen({required bool success}) {
+    if (!_automaticSuperScreenPreparing) return;
+    final request = _automaticSuperScreenRequest;
+    if (!success && request != 0 && _sessionHandle != null) {
+      final removeId = _nextSuperScreenRequest = (_nextSuperScreenRequest % 0xFFFFFFFF) + 1;
+      engine.setSuperScreen(
+        _sessionHandle,
+        requestId: removeId,
+        width: 0,
+        height: 0,
+        refreshRate: 0,
+      );
+    }
+    _automaticSuperScreenDiscoveryTimer?.cancel();
+    _automaticSuperScreenDiscoveryTimer = null;
+    _automaticSuperScreenTimeout?.cancel();
+    _automaticSuperScreenTimeout = null;
+    _automaticSuperScreenRequest = 0;
+    _automaticSuperScreenPreparing = false;
+    if (success && _sessionHandle != null) {
+      engine.requestRecoveryKeyframe(_sessionHandle);
+      _automaticSuperScreenAwaitingPostSwitchFrame = true;
+      _automaticSuperScreenFrameGateTimer?.cancel();
+      _automaticSuperScreenFrameGateTimer = Timer(
+        const Duration(seconds: 2),
+        _releaseAutomaticFirstFrameGate,
+      );
+      return;
+    }
+    _releaseAutomaticFirstFrameGate();
+    notifyListeners();
+  }
+
+  void _releaseAutomaticFirstFrameGate() {
+    _automaticSuperScreenFrameGateTimer?.cancel();
+    _automaticSuperScreenFrameGateTimer = null;
+    _automaticSuperScreenAwaitingPostSwitchFrame = false;
+    final firstFrameReceived = _automaticFirstFrameReceived;
+    _automaticFirstFrameReceived = false;
+    if (firstFrameReceived && !_hasReceivedFirstFrame && !_disposed && !_cancelling) {
+      _onFirstFrameRendered();
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  void _clearAutomaticSuperScreenState() {
+    _automaticSuperScreenDiscoveryTimer?.cancel();
+    _automaticSuperScreenDiscoveryTimer = null;
+    _automaticSuperScreenTimeout?.cancel();
+    _automaticSuperScreenTimeout = null;
+    _automaticSuperScreenFrameGateTimer?.cancel();
+    _automaticSuperScreenFrameGateTimer = null;
+    _automaticSuperScreenRequest = 0;
+    _automaticSuperScreenPreparing = false;
+    _automaticSuperScreenAwaitingPostSwitchFrame = false;
+    _automaticFirstFrameReceived = false;
+    _automaticSuperScreenTarget = null;
+    _automaticSuperScreenBaselineFirstFrameId = 0;
+  }
+
   void setSuperScreen(int width, int height, int refreshRate) {
     final display = superScreen;
     if (!canChangeSuperScreen || display == null) return;
@@ -4485,6 +4689,7 @@ class RemoteSessionController extends ChangeNotifier {
     _eventPollTimer?.cancel();
     _eventPollTimer = null;
     _clearSuperScreenRequest();
+    _clearAutomaticSuperScreenState();
     _hostDisplayScale = null;
     _clearPendingHostDisplayScale();
     _textFocusTimer?.cancel();

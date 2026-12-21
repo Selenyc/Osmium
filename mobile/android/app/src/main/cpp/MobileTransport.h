@@ -249,6 +249,9 @@ namespace osmium::mobile
         socklen_t m_PeerAddrLen = 0;
         std::mutex m_PeerAddrMutex; // guards m_PeerAddr against migration while unconnected
         std::atomic<uint64_t> m_LastAuthRxMs{0};
+        // Virtual-display setup can temporarily stop application packets for a few
+        // seconds. Keep the freshly established UDP path attached during that window.
+        std::atomic<uint64_t> m_ConnectEstablishedAtMs{0};
 
         uint8_t m_SessionToken[16]{};
         uint8_t m_NoncePrefix[4]{};
