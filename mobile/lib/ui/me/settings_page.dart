@@ -19,6 +19,7 @@ import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/state/app_background.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
+import 'package:osmium_mobile/ui/auth/qr_scanner_page.dart';
 import 'package:osmium_mobile/ui/me/about_page.dart';
 import 'package:osmium_mobile/ui/me/background_settings_card.dart';
 import 'package:osmium_mobile/ui/me/session_debug_logs_page.dart';
@@ -72,6 +73,54 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
       );
+    }
+  }
+
+  bool _changingGateway = false;
+
+  Future<void> _changeGateway({bool forget = false, bool pair = false}) async {
+    if (_changingGateway) return;
+    final app = ref.read(appControllerProvider);
+    final server = app.settings.signalingServerUrl;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final enable = !forget && (pair || !app.gatewayEnabled);
+    setState(() => _changingGateway = true);
+    try {
+      String? codes;
+      if (pair) {
+        codes = await QrScannerPage.scanGateway(context, server);
+        if (!mounted || codes == null) return;
+      }
+      if (pair || forget) {
+        final confirmed = await showMiuixConfirmDialog(
+          context: context,
+          title: forget
+              ? (zh ? '移除设备证书？' : 'Remove device certificate?')
+              : (zh ? '使用公网 IPv4？' : 'Use public IPv4?'),
+          message: forget
+              ? (zh ? '将恢复原连接方式。此操作只删除本机证书，不会撤销服务端授权。'
+                  : 'Restores the original route. This removes only the local certificate, not server authorization.')
+              : (zh ? '只扫描自己电脑上生成的两张码。将验证 $server 的证书，并在本机保存配对。'
+                  : 'Only use codes from your own computer. Verify $server and save this pairing on this device.'),
+          destructive: forget,
+          confirmLabel: zh ? '确认' : 'Confirm',
+        );
+        if (!mounted || !confirmed) return;
+      }
+      await app.changeGateway(server, pair: codes, enabled: enable, forget: forget);
+      if (mounted) OsmiumHaptics.confirm();
+    } catch (_) {
+      if (!mounted) return;
+      await showMiuixConfirmDialog(
+        context: context,
+        title: zh ? '未能切换线路' : 'Could not switch routes',
+        message: zh
+            ? '请先结束串流，确认服务器地址、网络和设备证书有效，再重试。'
+            : 'End the stream and check the server address, network and certificate before retrying.',
+        confirmLabel: zh ? '知道了' : 'OK',
+      );
+    } finally {
+      if (mounted) setState(() => _changingGateway = false);
     }
   }
 
@@ -211,6 +260,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                     s.signalingServerOverride,
                                   ),
                                 ),
+                                if (app.canPairGateway) ...[
+                                  const MobileDivider(),
+                                  MobileListTile(
+                                    title: isZh ? '公网 IPv4' : 'Public IPv4',
+                                    subtitle: _changingGateway
+                                        ? (isZh ? '正在验证…' : 'Verifying…')
+                                        : app.gatewayEnabled
+                                            ? (isZh ? '已启用设备证书，点此切回原线路' : 'Device certificate enabled. Tap for the original route.')
+                                            : app.gatewayPaired
+                                                ? (isZh ? '已配对，点此验证并启用' : 'Paired. Tap to verify and enable.')
+                                                : (isZh ? '扫描电脑上的两张配对码' : 'Scan both codes on your computer.'),
+                                    enabled: !_changingGateway,
+                                    onTap: () => _changeGateway(pair: !app.gatewayPaired),
+                                  ),
+                                  if (app.gatewayPaired) ...[
+                                    const MobileDivider(),
+                                    MobileListTile(
+                                      title: isZh ? '移除设备证书' : 'Remove device certificate',
+                                      enabled: !_changingGateway,
+                                      onTap: () => _changeGateway(forget: true),
+                                    ),
+                                  ],
+                                ],
                                 const MobileDivider(),
                                 MobileListTile(
                                   title: context.l10n.about,

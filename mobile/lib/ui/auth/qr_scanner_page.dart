@@ -9,6 +9,7 @@ import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:osmium_network/lan_network.dart';
+import 'package:osmium_network/device_gateway.dart';
 
 import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
@@ -21,7 +22,14 @@ import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
 class QrScannerPage extends ConsumerStatefulWidget {
-  const QrScannerPage({super.key, this.lanOnly = false});
+  const QrScannerPage({super.key, this.lanOnly = false, this.gatewayServer});
+
+  final String? gatewayServer;
+
+  static Future<String?> scanGateway(BuildContext context, String server) =>
+      Navigator.of(context).push<String>(
+        MaterialPageRoute(builder: (_) => QrScannerPage(gatewayServer: server)),
+      );
 
   final bool lanOnly;
 
@@ -208,8 +216,32 @@ class _QrScannerPageState extends ConsumerState<QrScannerPage> {
     unawaited(_stopCamera());
   }
 
+  String? _gatewayBundle;
+
   Future<void> _handleCodes(Iterable<String?> values) async {
     if (!_canHandleCode) return;
+    final server = widget.gatewayServer;
+    if (server != null) {
+      for (final code in values.whereType<String>()) {
+        if (_gatewayBundle == null && DeviceGateway.matches(server, code)) {
+          _noticeTimer?.cancel();
+          setState(() {
+            _gatewayBundle = code;
+            _invalidNotice = null;
+          });
+          OsmiumHaptics.confirm();
+          return;
+        }
+        if (_gatewayBundle != null && DeviceGateway.validUnlock(code)) {
+          _acceptCode();
+          Navigator.of(context).pop('$_gatewayBundle\n$code');
+          return;
+        }
+        if (code == _gatewayBundle) return;
+      }
+      _showInvalidNotice(context.l10n.invalidQrCode);
+      return;
+    }
     for (final value in values) {
       if (value == null || value.length > 2048) continue;
       final raw = value.trim();
@@ -412,7 +444,29 @@ class _QrScannerPageState extends ConsumerState<QrScannerPage> {
               ),
             ),
           ),
-          if (supportsImages)
+          if (widget.gatewayServer != null)
+            Positioned(
+              bottom: bottom,
+              left: 20,
+              right: 20,
+              child: Center(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    Localizations.localeOf(context).languageCode == 'zh'
+                        ? (_gatewayBundle == null ? '1/2  扫描电脑上的设备证书码' : '2/2  在电脑上点下一步，扫描解锁码')
+                        : (_gatewayBundle == null ? '1/2  Scan the device certificate' : '2/2  Click Next on your PC and scan the unlock code'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+              ),
+            )
+          else if (supportsImages)
             Positioned(
               bottom: bottom,
               left: media.padding.left + 16,

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:osmium_network/device_gateway.dart';
 import 'package:osmium_legal/osmium_legal.dart';
 import 'package:osmium_message_center/osmium_message_center.dart';
 
@@ -60,6 +62,29 @@ class AccountService {
     _apiBaseUrl = trimmed;
     _dio.options.baseUrl = trimmed;
     agreements.changeServer();
+  }
+
+  HttpClientAdapter? _originalAdapter;
+  bool? _originalRedirects;
+
+  void setGateway(DeviceGateway? gateway) {
+    if (gateway == null) {
+      if (_originalAdapter == null) return;
+      _dio.httpClientAdapter.close(force: true);
+      _dio.httpClientAdapter = _originalAdapter!;
+      _dio.options.followRedirects = _originalRedirects!;
+      _originalAdapter = null;
+      _originalRedirects = null;
+      return;
+    }
+    if (!gateway.accepts(Uri.parse(_apiBaseUrl))) {
+      throw StateError('Gateway origin mismatch');
+    }
+    if (_originalAdapter != null) _dio.httpClientAdapter.close(force: true);
+    _originalAdapter ??= _dio.httpClientAdapter;
+    _originalRedirects ??= _dio.options.followRedirects;
+    _dio.options.followRedirects = false;
+    _dio.httpClientAdapter = IOHttpClientAdapter(createHttpClient: gateway.newClient);
   }
 
   AccountSessionData? _session;
@@ -2723,6 +2748,7 @@ class AccountService {
   }
 
   void dispose() {
+    _originalAdapter?.close(force: true);
     agreements.dispose();
     _sessionController.close();
     _dio.close();

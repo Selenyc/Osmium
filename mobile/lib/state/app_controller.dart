@@ -17,6 +17,8 @@ import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/services/storage/device_wallpaper_store.dart';
 import 'package:osmium_mobile/services/storage/secure_storage_service.dart';
 import 'package:osmium_mobile/services/storage/settings_repository.dart';
+import 'package:osmium_mobile/services/storage/gateway_store.dart';
+import 'package:osmium_network/device_gateway.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
 final secureStorageProvider = Provider<SecureStorageService>(
@@ -163,6 +165,53 @@ class AppController extends ChangeNotifier {
     signaling.retryNow();
   }
 
+  bool _gatewayPaired = false;
+  bool get gatewayPaired => _gatewayPaired;
+  bool get gatewayEnabled => signaling.hasGateway;
+  bool get canPairGateway => Platform.isIOS &&
+      DeviceGateway.supports(_settings.signalingServerOverride);
+
+  void _applyGateway(DeviceGateway? gateway) {
+    accountService.setGateway(gateway);
+    signaling.updateServerUrl(_settings.signalingServerUrl, gateway: gateway);
+  }
+
+  Future<void> _restoreGateway() async {
+    if (!canPairGateway) return;
+    final url = _settings.signalingServerUrl;
+    try {
+      final saved = await GatewayStore.read(url);
+      if (saved == null || url != _settings.signalingServerUrl) return;
+      _gatewayPaired = true;
+      if (saved.enabled) _applyGateway(DeviceGateway.fromPair(url, saved.pair));
+    } catch (_) {
+      // Keychain unavailable: stay on the original server, never trust a new one.
+    }
+  }
+
+  Future<void> changeGateway(String url, {
+    String? pair, required bool enabled, bool forget = false,
+  }) async {
+    void checkScope() {
+      if (!canPairGateway || url != _settings.signalingServerUrl ||
+          _remoteSessionActive || (enabled && forget)) {
+        throw StateError('Gateway change unavailable');
+      }
+    }
+    checkScope();
+    final material = forget ? null : pair ?? (await GatewayStore.read(url))?.pair;
+    if (!forget && material == null) throw StateError('Pairing required');
+    final gateway = enabled ? DeviceGateway.fromPair(url, material!) : null;
+    if (gateway != null) await gateway.verify();
+    checkScope();
+    await GatewayStore.save(url, material, enabled);
+    checkScope();
+    _gatewayPaired = !forget;
+    _applyGateway(gateway);
+    notifyListeners();
+    if (accountService.isLoggedIn) unawaited(refreshAccountDevices(silent: true));
+  }
+
   Future<void> initialize() async {
     if (_initialized) return;
 
@@ -182,6 +231,7 @@ class AppController extends ChangeNotifier {
     accountService.setApiBaseUrl(
       SignalingClient.apiBaseUrlFromSignaling(_settings.signalingServerUrl),
     );
+    await _restoreGateway();
     _history = await settingsRepo.loadHistory();
     _sessionProfiles = await settingsRepo.loadSessionProfiles();
     _deviceWallpapers = Map.unmodifiable(await wallpaperStore.loadAll());
@@ -650,7 +700,9 @@ class AppController extends ChangeNotifier {
       );
       _signalingEverConnected = false;
       _unreachableAlertArmed = true;
-      signaling.updateServerUrl(effective.signalingServerUrl);
+      _gatewayPaired = false;
+      _applyGateway(null);
+      await _restoreGateway();
     }
     notifyListeners();
     await settingsRepo.saveSettings(effective);

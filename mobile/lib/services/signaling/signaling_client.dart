@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:osmium_network/https_channel.dart';
+import 'package:osmium_network/device_gateway.dart';
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
@@ -375,9 +376,16 @@ class SignalingClient {
 
   bool get usesWss => Uri.parse(_serverUrl).isScheme('wss');
 
-  void updateServerUrl(String? raw) {
+  DeviceGateway? _gateway;
+  bool get hasGateway => _gateway != null;
+
+  void updateServerUrl(String? raw, {DeviceGateway? gateway}) {
     final next = normalizeServerUrl(raw);
-    if (next == _serverUrl) return;
+    if (gateway != null && gateway.server != Uri.parse(next)) {
+      throw StateError('Gateway origin mismatch');
+    }
+    if (next == _serverUrl && identical(_gateway, gateway)) return;
+    _gateway = gateway;
     _serverUrl = next;
     final host = Uri.tryParse(next)?.host ?? '';
     if (host.isNotEmpty) {
@@ -639,11 +647,14 @@ class SignalingClient {
     _setState(SignalingConnectionState.connecting);
 
     try {
-      final ws = await connectSignalingSocket(
-        _serverUrl,
-        const Duration(seconds: 5),
-        version: OsmiumConstants.protocolVersion,
-      );
+      final gateway = _gateway;
+      final ws = gateway != null
+          ? await gateway.signal(_serverUrl, OsmiumConstants.protocolVersion)
+          : await connectSignalingSocket(
+              _serverUrl,
+              const Duration(seconds: 5),
+              version: OsmiumConstants.protocolVersion,
+            );
       if (!_running || epoch != _socketEpoch) {
         try {
           await ws.close();
@@ -859,7 +870,7 @@ class SignalingClient {
       case 'registered':
         _requestRelayPathProbe(immediate: true);
         _guestControllerPolicy = root['guestControllerEnabled'] == true;
-        encryptionRequired = root['encryptionRequired'] == true;
+        encryptionRequired = hasGateway || root['encryptionRequired'] == true;
         final assignedId = DeviceIdentity.normalizeDeviceId(
           (root['deviceId'] ?? '').toString(),
         );
