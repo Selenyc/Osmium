@@ -23,12 +23,21 @@ set --
 if [ "$PLATFORM_NAME" = iphoneos ] && [ "$ARCHS" = arm64 ]; then
     # Opus uses SYSTEM_PROCESSOR for its intrinsics, not OSX_ARCHITECTURES.
     target="arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET"
+    # /usr/bin/cc can inject the host sysroot when invoked outside Xcode.
+    # Use the selected Xcode toolchain directly and set the device sysroot for
+    # all three CMake languages, including the Objective-C++ video decoder.
+    device_cc="$(xcrun --sdk iphoneos --find clang)"
+    device_cxx="$(xcrun --sdk iphoneos --find clang++)"
+    device_flags="-isysroot \"$sdk_path\" -Werror=incompatible-sysroot"
+    unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+    export SDKROOT="$sdk_path"
     set -- -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+        "-DCMAKE_C_COMPILER=$device_cc" "-DCMAKE_CXX_COMPILER=$device_cxx" \
+        "-DCMAKE_OBJCXX_COMPILER=$device_cxx" \
+        "-DCMAKE_C_FLAGS:STRING=$device_flags" "-DCMAKE_CXX_FLAGS:STRING=$device_flags" \
+        "-DCMAKE_OBJCXX_FLAGS:STRING=$device_flags" \
         "-DCMAKE_C_COMPILER_TARGET=$target" "-DCMAKE_CXX_COMPILER_TARGET=$target" \
         "-DCMAKE_OBJCXX_COMPILER_TARGET=$target"
-    # Host build scripts must see the Mac SDK. Only iOS dependencies get this target.
-    unset SDKROOT CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
-    export CFLAGS_aarch64_apple_ios="-target $target -isysroot $sdk_path"
 fi
 cmake -S "$SRCROOT/../native" -B "$build" -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -37,6 +46,12 @@ cmake -S "$SRCROOT/../native" -B "$build" -G "Unix Makefiles" \
     -DCMAKE_OSX_ARCHITECTURES="$archs" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" "$@"
 cmake --build "$build" --target osmium_ios_engine --parallel
+if [ "$PLATFORM_NAME" = iphoneos ] && [ "$ARCHS" = arm64 ]; then
+    # Cargo also compiles macOS host tools. Limit device flags to the iOS target.
+    unset SDKROOT
+    export CC_aarch64_apple_ios="$device_cc"
+    export CFLAGS_aarch64_apple_ios="-target $target -isysroot $sdk_path"
+fi
 export CARGO_TARGET_DIR="$TARGET_TEMP_DIR/osmium-h3"
 python3 "$SRCROOT/../../native/osmium-h3/build.py" "$PLATFORM_NAME" "$ARCHS" "$build/libosmium_h3.a"
 xcrun libtool -static -o "$SCRIPT_OUTPUT_FILE_0" \

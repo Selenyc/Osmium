@@ -54,10 +54,11 @@ jobs:
           export PLATFORM_NAME=iphoneos ARCHS=arm64 IPHONEOS_DEPLOYMENT_TARGET=15.0
           export SRCROOT="$PWD/ios" TARGET_TEMP_DIR="$out"
           export SCRIPT_OUTPUT_FILE_0="$out/libosmium_ios_engine.a"
-          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -fsyntax-only -x c - <<'C'
-          #include <sys/types.h>
-          #if !defined(__arm64__)
-          #error This build requires arm64
+          xcrun --sdk iphoneos clang++ -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -fsyntax-only -x objective-c++ - <<'C'
+          #import <CoreImage/CoreImage.h>
+          #import <TargetConditionals.h>
+          #if !defined(__arm64__) || !TARGET_OS_IOS || TARGET_OS_SIMULATOR
+          #error This build requires a physical arm64 iOS device target
           #endif
           C
           /bin/sh ios/build_engine.sh
