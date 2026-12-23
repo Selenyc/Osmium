@@ -51,6 +51,12 @@ if [ "$PLATFORM_NAME" = iphoneos ] && [ "$ARCHS" = arm64 ]; then
     unset SDKROOT
     export CC_aarch64_apple_ios="$device_cc"
     export CFLAGS_aarch64_apple_ios="-target $target -isysroot $sdk_path"
+    # Homebrew's standalone Cargo may precede rustup after Xcode adjusts PATH.
+    if command -v rustup >/dev/null 2>&1; then
+        rustc_path="$(rustup which rustc)"
+        cargo_path="$(rustup which cargo)"
+        export RUSTC="$rustc_path" PATH="$(dirname "$cargo_path"):$PATH"
+    fi
 fi
 export CARGO_TARGET_DIR="$TARGET_TEMP_DIR/osmium-h3"
 python3 "$SRCROOT/../../native/osmium-h3/build.py" "$PLATFORM_NAME" "$ARCHS" "$build/libosmium_h3.a"

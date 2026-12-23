@@ -45,6 +45,13 @@ jobs:
           cmake --version
           pod --version
           rustup target add aarch64-apple-ios
+          rustup show active-toolchain
+          rustup which cargo
+          rustup which rustc
+          echo 'pub fn check() -> usize { core::mem::size_of::<usize>() }' |
+            "$(rustup which rustc)" --target aarch64-apple-ios --crate-type lib \
+              --emit=metadata -o "$RUNNER_TEMP/check.rmeta" -
+          test -s "$RUNNER_TEMP/check.rmeta"
 
       - name: Build and check arm64 iOS engine outside the Xcode shell
         run: |
