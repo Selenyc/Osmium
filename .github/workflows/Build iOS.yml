@@ -2,6 +2,10 @@
 name: Build iOS
 
 on:
+  # Register this existing workflow in the fork. No job may run on a push.
+  push:
+    branches: [feat/ipad-promotion-super-screen]
+    paths: ['.github/workflows/Build iOS.yml']
   workflow_dispatch:
     inputs:
       recipient:
@@ -18,6 +22,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ inputs.use_intel_runner && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     defaults:
