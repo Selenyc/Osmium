@@ -46,6 +46,24 @@ jobs:
           pod --version
           rustup target add aarch64-apple-ios
 
+      - name: Build and check arm64 iOS engine outside the Xcode shell
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/osmium-ipad"
+          mkdir -p "$out"
+          export PLATFORM_NAME=iphoneos ARCHS=arm64 IPHONEOS_DEPLOYMENT_TARGET=15.0
+          export SRCROOT="$PWD/ios" TARGET_TEMP_DIR="$out"
+          export SCRIPT_OUTPUT_FILE_0="$out/libosmium_ios_engine.a"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -fsyntax-only -x c - <<'C'
+          #include <sys/types.h>
+          #if !defined(__arm64__)
+          #error This build requires arm64
+          #endif
+          C
+          /bin/sh ios/build_engine.sh
+          test "$(xcrun lipo -archs "$SCRIPT_OUTPUT_FILE_0")" = arm64
+          printf '\nOSMIUM_PREBUILT_IOS_ENGINE = %s\n' "$SCRIPT_OUTPUT_FILE_0" >> ios/Flutter/Release.xcconfig
+
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: '3.47.9'
@@ -60,7 +78,15 @@ jobs:
           flutter test --no-pub --reporter expanded test/ipad_super_screen_test.dart
 
       - name: Build unsigned iOS app
-        run: flutter build ios --release --no-codesign --no-pub
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/ios-compile.log"
+          if ! flutter build ios --release --no-codesign --no-pub -v > "$log" 2>&1; then
+            grep -Ei 'fatal error:|error:|error \(Xcode\)|Swift Compiler Error|ld: |Undefined symbols|PhaseScriptExecution|BUILD FAILED|Unsupported architecture' "$log" |
+              cut -c1-460 | tail -n 90 || true
+            exit 1
+          fi
+          grep -F 'Built build/ios/' "$log" | tail -1 || true
 
       - name: Verify arm64, iPad support and native engine exports
         run: |
