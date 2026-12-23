@@ -153,7 +153,8 @@ class CommunityRelayConnection {
         audio ? route.audioRelayPath : route.relayPath,
       );
       bool ready = false;
-      if (endpoint?.scheme == 'https' && endpoint?.hasAuthority == true) {
+      if (endpoint != null && endpoint.hasAuthority &&
+          (endpoint.isScheme('https') || (signaling.usesWss && endpoint.isScheme('wss')))) {
         try {
           ready = await open(
             route, cancelled, failed, route.replacement ? commit : null,
@@ -184,6 +185,34 @@ class CommunityRelayConnection {
     closeSocket(false);
     if (!_initial.isCompleted) _initial.complete(false);
   }
+}
+
+/// Keep credentials in the Authorization header. Only an explicit WSS server
+/// may advertise a WSS route, and switching transports is never automatic.
+Uri videoRelayUri({
+  required String serverUrl,
+  required String relayPath,
+  required String sessionId,
+  required String routeId,
+}) {
+  final server = Uri.parse(serverUrl);
+  final path = Uri.parse(relayPath.trim());
+  final target = path.hasScheme ? path : server;
+  if (routeId.isEmpty || target.host.isEmpty ||
+      (!target.isScheme('https') && !(server.isScheme('wss') && target.isScheme('wss'))) ||
+      (!path.hasScheme && path.hasAuthority) ||
+      path.userInfo.isNotEmpty || path.hasQuery || path.hasFragment) {
+    throw const FormatException('Invalid relay endpoint');
+  }
+  return target.replace(
+    path: path.path.isEmpty || path.path == '/' ? '/relay' : path.path,
+    queryParameters: {
+      'sessionId': sessionId,
+      'role': 'client',
+      'routeId': routeId,
+      'flow': '1',
+    },
+  );
 }
 
 void closeRelaySocket(HttpsChannel? socket, bool defer) {

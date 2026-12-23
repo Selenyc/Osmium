@@ -83,7 +83,7 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
-          flutter test --no-pub --reporter expanded test/ipad_super_screen_test.dart
+          flutter test --no-pub --reporter expanded test/ipad_super_screen_test.dart test/secure_server_test.dart
 
       - name: Build unsigned iOS app
         run: |

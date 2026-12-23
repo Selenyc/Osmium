@@ -2158,7 +2158,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String serverAddressHint(Object url) {
-    return 'Leave empty to use the official server ($url). Enter an HTTPS URL or domain.';
+    return 'Leave blank for the official server ($url). Use wss:// for legacy servers, or https:// or a domain for newer servers.';
   }
 
   @override

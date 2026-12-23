@@ -673,7 +673,7 @@
   "confirmUnlinkProvider": "确定要解除{provider}账号的绑定吗？解除后将无法通过{provider}登录当前账号。",
   "lastUsedSuffix": " | 最近使用{time}",
   "currentRecoveryEmailValue": "当前保密邮箱：{email}",
-  "serverAddressHint": "留空使用默认官方服 ({url})，支持HTTPS地址或域名。",
+  "serverAddressHint": "留空使用官方服务器 ({url})。旧版自建服务器请填写 wss:// 地址，新版使用 https:// 或域名。",
   "auto": "自动",
   "audioTransfer2": "音频与传输",
   "durationHoursMinutes": "{hours}小时{minutes}分钟",

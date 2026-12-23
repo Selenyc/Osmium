@@ -1896,42 +1896,6 @@ class RemoteSessionController extends ChangeNotifier {
     );
   }
 
-  Uri _buildRelayUri({
-    required String relayPath,
-    required String sessionId,
-    required String relayToken,
-    String? routeId,
-  }) {
-    final trimmed = relayPath.trim();
-    final query = {
-      'sessionId': sessionId,
-      'role': 'client',
-      'routeId': ?routeId,
-      'flow': '1',
-    };
-    if (Uri.parse(trimmed).hasScheme) {
-      final parsed = Uri.parse(trimmed);
-      if (!parsed.isScheme('https') || parsed.userInfo.isNotEmpty || parsed.hasFragment || parsed.hasQuery) {
-        throw const FormatException('Invalid relay endpoint');
-      }
-      final normalizedPath = parsed.path.isEmpty || parsed.path == '/'
-          ? '/relay'
-          : parsed.path;
-      return parsed.replace(
-        scheme: 'https',
-        path: normalizedPath,
-        queryParameters: query,
-      );
-    }
-    final baseUri = Uri.parse(
-      SignalingClient.normalizeServerUrl(signaling.serverUrl),
-    );
-    final normalizedPath = trimmed.isEmpty
-        ? '/relay'
-        : (trimmed.startsWith('/') ? trimmed : '/$trimmed');
-    return baseUri.replace(path: normalizedPath, queryParameters: query);
-  }
-
   Future<bool> _openCommunityVideoRelay(
     RelayFallbackEvent route,
     Uint8List sessionToken,
@@ -2191,11 +2155,11 @@ class RemoteSessionController extends ChangeNotifier {
     HttpsChannel? opened;
     try {
       if (aborted() || canOpen?.call() == false) return false;
-      final targetUri = relayUri = _buildRelayUri(
+      final targetUri = relayUri = videoRelayUri(
+        serverUrl: signaling.serverUrl,
         relayPath: relayPath,
         sessionId: sessionId,
-        relayToken: relayToken,
-        routeId: allocation?.routeId,
+        routeId: allocation?.routeId ?? '',
       );
 
       final headers = relayAdmissionHeaders(allocation, relayToken);
@@ -2222,7 +2186,7 @@ class RemoteSessionController extends ChangeNotifier {
             !engine.enableRelay(
               transport: transport,
               sessionToken16: sessionToken,
-              label: 'https-relay',
+              label: ws.protocol == 'WSS' ? 'wss-relay' : 'https-relay',
             )) {
           return false;
         }

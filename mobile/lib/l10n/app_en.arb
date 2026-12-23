@@ -675,7 +675,7 @@
   "confirmUnlinkProvider": "Unlink your {provider} account? You won't be able to sign in to this account with {provider} afterwards.",
   "lastUsedSuffix": " | Last used {time}",
   "currentRecoveryEmailValue": "Current recovery email: {email}",
-  "serverAddressHint": "Leave empty to use the official server ({url}). Enter an HTTPS URL or domain.",
+  "serverAddressHint": "Leave blank for the official server ({url}). Use wss:// for legacy servers, or https:// or a domain for newer servers.",
   "auto": "Auto",
   "audioTransfer2": "Audio & transfer",
   "durationHoursMinutes": "{hours} h {minutes} min",

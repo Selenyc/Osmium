@@ -2107,7 +2107,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String serverAddressHint(Object url) {
-    return '留空使用默认官方服 ($url)，支持HTTPS地址或域名。';
+    return '留空使用官方服务器 ($url)。旧版自建服务器请填写 wss:// 地址，新版使用 https:// 或域名。';
   }
 
   @override

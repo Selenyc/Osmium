@@ -340,7 +340,7 @@ class SignalingClient {
     if (raw == null || raw.trim().isEmpty) {
       return OsmiumConstants.defaultSignalingUrl;
     }
-    return httpsServerUrl(raw);
+    return signalingTransportUrl(raw);
   }
 
   /// Normalizes a user-entered custom server override; returns empty string
@@ -362,13 +362,18 @@ class SignalingClient {
     final normalized = normalizeServerUrl(trimmed);
     final uri = Uri.tryParse(normalized);
     return uri != null &&
-        uri.isScheme('https') && uri.userInfo.isEmpty && !uri.hasQuery &&
+        (uri.isScheme('https') || uri.isScheme('wss')) &&
+        uri.userInfo.isEmpty && !uri.hasQuery &&
         uri.host.isNotEmpty &&
         !uri.hasFragment;
   }
 
   static String apiBaseUrlFromSignaling(String? raw) =>
-      isValidServerOverride(raw) ? normalizeServerUrl(raw) : OsmiumConstants.defaultApiBaseUrl;
+      isValidServerOverride(raw)
+          ? httpsServerUrl(normalizeServerUrl(raw))
+          : OsmiumConstants.defaultApiBaseUrl;
+
+  bool get usesWss => Uri.parse(_serverUrl).isScheme('wss');
 
   void updateServerUrl(String? raw) {
     final next = normalizeServerUrl(raw);
@@ -685,7 +690,7 @@ class SignalingClient {
           return;
         }
         final sessions = _liveSessionIds();
-        if (sessions.isEmpty && !_awaitingPong && now.difference(_lastPingSentAt).inSeconds < 19) return;
+        if (!usesWss && sessions.isEmpty && !_awaitingPong && now.difference(_lastPingSentAt).inSeconds < 19) return;
         final pingPayload = <String, dynamic>{
           'type': 'ping',
           'clientTs': now.millisecondsSinceEpoch,
@@ -1445,7 +1450,7 @@ class SignalingClient {
   final _relayProofChecks = <(String, String, String), Completer<bool>>{};
 
   Future<bool> verifyRelayProof(RelayFallbackEvent route, String proof) async {
-    if (Uri.tryParse(_serverUrl)?.scheme != 'https') return false;
+    if (!usesWss && Uri.tryParse(_serverUrl)?.scheme != 'https') return false;
     final key = (route.sessionId.toUpperCase(), route.channel, route.routeId);
     if (_relayProofChecks.containsKey(key)) return false;
     final check = _relayProofChecks[key] = Completer<bool>();

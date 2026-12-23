@@ -28,6 +28,27 @@ String httpsServerUrl(String raw) {
   return url.replaceFirst(RegExp(r'/+$'), '');
 }
 
+/// Only an explicit WSS origin opts in to the pre-v2 signaling protocol.
+/// Bare hosts and account API requests keep their existing HTTPS behavior.
+String signalingTransportUrl(String raw) {
+  final value = raw.trim();
+  if (!value.toLowerCase().startsWith('wss://')) return httpsServerUrl(value);
+  return 'wss://' + value.substring(6).replaceFirst(RegExp(r'/+$'), '');
+}
+
+Uri signalingEndpoint(String url) {
+  final base = Uri.parse(signalingTransportUrl(url));
+  if ((!base.isScheme('https') && !base.isScheme('wss')) ||
+      base.host.isEmpty ||
+      base.hasQuery ||
+      base.hasFragment ||
+      base.userInfo.isNotEmpty) {
+    throw const HttpException('Expected a secure signaling origin');
+  }
+  if (base.isScheme('wss')) return base;
+  return base.replace(path: base.path + '/api/v2/signal');
+}
+
 Future<T> openVerifiedRelaySocket<T>(
   Uri endpoint,
   String? address,
@@ -55,16 +76,8 @@ Future<HttpsChannel> connectSignalingSocket(
   String version = clientVersion,
   String Function(Uri) findProxy = HttpClient.findProxyFromEnvironment,
 }) async {
-  final base = Uri.parse(httpsServerUrl(url));
-  if (!base.isScheme('https') ||
-      base.hasQuery ||
-      base.hasFragment ||
-      base.userInfo.isNotEmpty) {
-    throw const HttpException('Expected HTTPS origin');
-  }
-  final endpoint = base.replace(
-    path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}/api/v2/signal',
-  );
+  final endpoint = signalingEndpoint(url);
+  final useWss = endpoint.isScheme('wss');
   var tlsConnected = false;
   Future<HttpsChannel> openChannel(bool poll) async {
     final client = HttpClient();
@@ -125,7 +138,9 @@ Future<HttpsChannel> connectSignalingSocket(
           endpoint.toString(),
           customClient: client,
           signalVersion: version,
-          allowHttp3: findProxy(endpoint).split(';').first.trim() == 'DIRECT',
+          allowHttp3:
+              !useWss &&
+              findProxy(endpoint).split(';').first.trim() == 'DIRECT',
           poll: poll,
         ),
         timeout,
@@ -140,7 +155,7 @@ Future<HttpsChannel> connectSignalingSocket(
   try {
     return await openChannel(false);
   } on TimeoutException {
-    if (!tlsConnected) rethrow;
+    if (useWss || !tlsConnected) rethrow;
     return openChannel(true);
   }
 }
