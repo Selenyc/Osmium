@@ -1,4 +1,5 @@
 
+// Modified for the personal iPad build: one guarded Super Screen request per connection.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
@@ -37,6 +38,7 @@ import 'package:osmium_network/session_recovery.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/services/session/aux_channel.dart';
 import 'package:osmium_mobile/services/session/community_relay_connection.dart';
+import 'package:osmium_mobile/services/session/ipad_super_screen.dart';
 import 'package:osmium_mobile/services/session/lock_pin.dart';
 import 'package:osmium_mobile/services/session/port_mapping_client.dart';
 import 'package:osmium_mobile/services/storage/session_debug_log.dart';
@@ -481,6 +483,8 @@ class RemoteSessionController extends ChangeNotifier {
 
   int _nextSuperScreenRequest = 0;
   int _pendingSuperScreenRequest = 0;
+  IpadSuperScreenAttempt? _ipadAutoScreen;
+  bool _manualScreenChoice = false;
   Timer? _superScreenTimeout;
 
   HostSessionVirtualDisplayDto? get superScreen {
@@ -831,6 +835,8 @@ class RemoteSessionController extends ChangeNotifier {
     _micGenerationAtConnect = _micGeneration;
     _hostStatus = const HostSessionStatusDto();
     _clearSuperScreenRequest();
+    _ipadAutoScreen = null;
+    if (!_recovery.active) _manualScreenChoice = false;
     _pinAutofill?.stop();
     _pinAutofill = null;
     _shownWindowsFpsLimit = null;
@@ -1034,7 +1040,14 @@ class RemoteSessionController extends ChangeNotifier {
       );
       preTransportFuture.ignore();
 
-      final localDisplay = await resolveNativeExtendedDisplaySpec(platformBridge);
+      final ipadMetrics = Platform.isIOS && !req.extendedDisplay
+          ? await platformBridge.getDisplayMetrics()
+          : null;
+      if (aborted()) return;
+      final localDisplay = await resolveNativeExtendedDisplaySpec(
+        platformBridge,
+        metrics: ipadMetrics,
+      );
       if (aborted()) return;
       _controllerDisplay = localDisplay;
       ResolvedExtendedDisplaySpec? extSpec;
@@ -1608,6 +1621,7 @@ class RemoteSessionController extends ChangeNotifier {
         clipboardSource: clipboardSource, automaticVideoRecovery: automaticVideoRecovery,
         sessionToken: sessionToken, relayOnly: relayOnly, usedRelay: usedRelay,
         extWidth: extWidth, extHeight: extHeight, extRefreshHz: extRefreshHz,
+        ipadMetrics: ipadMetrics,
       );
     } catch (e) {
       if (!aborted()) {
@@ -1658,6 +1672,7 @@ class RemoteSessionController extends ChangeNotifier {
     int extWidth = 0,
     int extHeight = 0,
     int extRefreshHz = 0,
+    NativeDisplayMetrics? ipadMetrics,
   }) async {
     bool aborted() => _isStale(epoch);
     if (surface == null || surface.textureId < 0 || aborted()) {
@@ -1712,6 +1727,16 @@ class RemoteSessionController extends ChangeNotifier {
 
     final source = await clipboardSource;
     if (aborted()) return;
+    _ipadAutoScreen = _manualScreenChoice || profile.privacyScreen == true
+        ? null
+        : IpadSuperScreenAttempt.start(
+            metrics: ipadMetrics,
+            maxHz: _settings.ipadSuperScreenHz,
+            sameAccount: req.sameAccount,
+            lanPairing: req.lanPeer != null,
+            viewOnly: req.viewOnly || _viewOnly || _viewOnlyLocked,
+            extendedDisplay: req.extendedDisplay,
+          );
     _setupRuntimePipelines(
       allowAutomaticVideoRecovery: automaticVideoRecovery,
       clipboardSource: source,
@@ -2610,6 +2635,7 @@ class RemoteSessionController extends ChangeNotifier {
       }
     });
 
+    final networkClock = Stopwatch()..start();
     // Poll native events every 16ms
     _eventPollTimer?.cancel();
     _eventPollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
@@ -2656,6 +2682,7 @@ class RemoteSessionController extends ChangeNotifier {
               }
               if (_hasReceivedFirstFrame) _pinAutofill?.update(next);
               final superChanged = _observeSuperScreen(prev, next);
+              if (_ipadAutoScreen != null) _tryIpadSuperScreen(networkClock.elapsed);
               if (superChanged || next.activeDisplayIndex != prev.activeDisplayIndex) {
                 _clearPendingHostDisplayScale();
               }
@@ -2775,7 +2802,6 @@ class RemoteSessionController extends ChangeNotifier {
     // Poll stats every 300ms
     _statsTimer?.cancel();
     _weakNetwork = false;
-    final networkClock = Stopwatch()..start();
     int? networkChangeSince;
     int? severeLossSince;
     int? relayRecoverySince;
@@ -3693,7 +3719,37 @@ class RemoteSessionController extends ChangeNotifier {
     _pendingSuperScreenRequest = 0;
   }
 
+  void _tryIpadSuperScreen(Duration elapsed) {
+    final attempt = _ipadAutoScreen;
+    if (attempt == null) return;
+    final mode = attempt.take(
+      host: _hostStatus,
+      elapsed: elapsed,
+      canControl: !_manualScreenChoice &&
+          _settings.ipadSuperScreenHz != 0 &&
+          !_viewOnly && !_viewOnlyLocked && !isExtendedDisplay &&
+          !_disposed && !_cancelling && _phase == SessionPhase.streaming &&
+          _sessionHandle != null && !superScreenPending &&
+          _displaySwitch.value == null && isSessionForeground?.call() == true,
+    );
+    if (attempt.finished) _ipadAutoScreen = null;
+    if (mode == null || !canChangeSuperScreen) return;
+    _sessionDebugLog?.record('ipad_super_screen_requested', {
+      'width': mode.width,
+      'height': mode.height,
+      'refreshRate': mode.refreshRate,
+    });
+    _requestSuperScreen(mode.width, mode.height, mode.refreshRate);
+  }
+
   void setSuperScreen(int width, int height, int refreshRate) {
+    if (!canChangeSuperScreen) return;
+    _manualScreenChoice = true;
+    _ipadAutoScreen = null;
+    _requestSuperScreen(width, height, refreshRate);
+  }
+
+  void _requestSuperScreen(int width, int height, int refreshRate) {
     final display = superScreen;
     if (!canChangeSuperScreen || display == null) return;
     final text = OsmiumI18n.current;
@@ -3736,8 +3792,14 @@ class RemoteSessionController extends ChangeNotifier {
     final text = OsmiumI18n.current;
     final failed = display?.streamFailed == true && old?.streamFailed != true;
     if (superScreenPending &&
-        (display == null || !display.superSupported || display.requestId == _pendingSuperScreenRequest)) {
+        (display == null || !display.superSupported ||
+            (display.requestId == _pendingSuperScreenRequest &&
+                display.result != SessionVirtualDisplayResult.none))) {
       _clearSuperScreenRequest();
+      if (active && display?.result == SessionVirtualDisplayResult.created &&
+          display?.streamFailed == false && Platform.isIOS) {
+        engine.requestRecoveryKeyframe(_sessionHandle);
+      }
       _emitToast(display == null || !display.superSupported
           ? text.superScreenRestricted
           : switch (display.result) {
@@ -3811,6 +3873,10 @@ class RemoteSessionController extends ChangeNotifier {
     if (_disposed || _cancelling || _sessionHandle == null || isExtendedDisplay ||
         _hostStatus.sessionVirtualDisplay?.exclusive == true) {
       return;
+    }
+    if (remember) {
+      _manualScreenChoice = true;
+      _ipadAutoScreen = null;
     }
     if (remember && _phase == SessionPhase.streaming && _hasReceivedFirstFrame &&
         !_hostStatus.requiresSecureDesktopInput &&
@@ -4186,7 +4252,8 @@ class RemoteSessionController extends ChangeNotifier {
   /// Re-applies the last session's choices once video flows: the host's
   /// privacy screen needs an active capture.
   void _restoreProfile() {
-    if (_profileRestored || !_hasReceivedFirstFrame || _sessionHandle == null) {
+    if (_profileRestored || !_hasReceivedFirstFrame || _sessionHandle == null ||
+        _ipadAutoScreen != null || (Platform.isIOS && superScreenPending)) {
       return;
     }
     _profileRestored = true;
@@ -4460,6 +4527,7 @@ class RemoteSessionController extends ChangeNotifier {
     final restoreOrientation = platformBridge.setOrientationLock(0);
     _eventPollTimer?.cancel();
     _eventPollTimer = null;
+    _ipadAutoScreen = null;
     _clearSuperScreenRequest();
     _hostDisplayScale = null;
     _clearPendingHostDisplayScale();

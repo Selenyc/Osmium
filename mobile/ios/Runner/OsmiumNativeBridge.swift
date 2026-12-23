@@ -1,6 +1,8 @@
+// Modified for the personal iPad build: negotiate native pixels and ProMotion.
 import AVFoundation
 import CoreVideo
 import Flutter
+import QuartzCore
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -10,6 +12,8 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
   private let registry: FlutterTextureRegistry
   private let inputEvents = OsmiumInputEvents()
   private var video: OsmiumVideoTexture?
+  private var requestedFps = 0
+  private var refreshLink: CADisplayLink?
   private var linkSink: FlutterEventSink?
   private var pendingLink: String?
   private var lastWrite: (stamp: Data, revision: Int)?
@@ -21,6 +25,8 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
     super.init()
     NotificationCenter.default.addObserver(self, selector: #selector(clearIfDisconnected),
         name: UIApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(updateRefreshLink),
+        name: .NSProcessInfoPowerStateDidChange, object: nil)
 
     let messenger = registrar.messenger()
     FlutterMethodChannel(name: "com.osmium.mobile/native", binaryMessenger: messenger)
@@ -46,10 +52,40 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
   func sceneDidBecomeActive(_ scene: UIScene) {
     inputEvents.bridge.scene = scene as? UIWindowScene
     inputEvents.bridge.setForeground(true)
+    updateRefreshLink()
   }
 
   func sceneWillResignActive(_ scene: UIScene) {
     inputEvents.bridge.setForeground(false)
+    stopRefreshLink()
+  }
+
+  deinit {
+    refreshLink?.invalidate()
+  }
+
+  private func stopRefreshLink() {
+    refreshLink?.invalidate()
+    refreshLink = nil
+  }
+
+  // Flutter owns texture scheduling. This link requests high refresh while
+  // streaming and samples the actual callback rate without queuing video frames.
+  @objc private func updateRefreshLink() {
+    stopRefreshLink()
+    guard requestedFps > 60, UIDevice.current.userInterfaceIdiom == .pad,
+          let scene = inputEvents.bridge.scene, scene.activationState == .foregroundActive,
+          !ProcessInfo.processInfo.isLowPowerModeEnabled, let video else { return }
+    let fps = min(requestedFps, scene.screen.maximumFramesPerSecond, 120)
+    guard fps > 60 else { return }
+    let sample = IpadRefreshSample(video: video, target: fps) { [weak self] metrics in
+      self?.inputEvents.bridge.eventSink?(["kind": "display_rate", "metrics": metrics])
+    }
+    let link = CADisplayLink(target: sample, selector: #selector(IpadRefreshSample.tick(_:)))
+    link.preferredFrameRateRange = CAFrameRateRange(
+      minimum: 60, maximum: Float(fps), preferred: Float(fps))
+    link.add(to: .main, forMode: .common)
+    refreshLink = link
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) -> Bool {
@@ -103,6 +139,8 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
       // Clipboard writes finish synchronously in the platform channel handler.
       result(nil)
     case "createSurface":
+      requestedFps = 0
+      stopRefreshLink()
       video?.close()
       video = nil
       let texture = OsmiumVideoTexture(registry: registry)
@@ -116,6 +154,12 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
       result(["textureId": textureId, "surfaceHandleId": texture.surfaceId])
     case "rebindSurface":
       result(video?.rebindSurface() ?? 0)
+    case "setVideoFrameRate":
+      if let id = args?["textureId"] as? Int64, video?.textureId == id {
+        requestedFps = args?["fps"] as? Int ?? 0
+        updateRefreshLink()
+      }
+      result(nil)
     case "destroySurface":
       guard let id = args?["textureId"] as? Int64, video?.textureId == id else {
         result(nil)
@@ -123,6 +167,8 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
       }
       _ = inputEvents.bridge.setPointerCapture(false)
       inputEvents.bridge.setKeyboardCapture(false)
+      requestedFps = 0
+      stopRefreshLink()
       video?.close()
       video = nil
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -187,6 +233,8 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
         "widthPx": display.width, "heightPx": display.height,
         "density": Double(display.screen.nativeScale),
         "refreshRate": display.screen.maximumFramesPerSecond,
+        "isIpad": UIDevice.current.userInterfaceIdiom == .pad,
+        "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled,
         "isPortrait": display.isPortrait
       ])
     case "compressAvatar":
@@ -394,10 +442,51 @@ private final class OsmiumInputEvents: NSObject, FlutterStreamHandler {
   }
 }
 
+private final class IpadRefreshSample: NSObject {
+  private weak var video: OsmiumVideoTexture?
+  private let target: Int
+  private let report: ([String: Int]) -> Void
+  private var start: CFTimeInterval = 0
+  private var ticks = 0
+  private var lastReads = 0
+
+  init(video: OsmiumVideoTexture, target: Int, report: @escaping ([String: Int]) -> Void) {
+    self.video = video
+    self.target = target
+    self.report = report
+    super.init()
+  }
+
+  @objc func tick(_ link: CADisplayLink) {
+    guard let video else { link.invalidate(); return }
+    if start == 0 {
+      start = link.timestamp
+      lastReads = video.textureReads
+      return
+    }
+    ticks += 1
+    let elapsed = link.timestamp - start
+    guard elapsed >= 2 else { return }
+    let reads = video.textureReads
+    report(["targetFps": target,
+            "displayLinkHz": Int((Double(ticks) / elapsed).rounded()),
+            "textureReadsPerSecond": Int((Double(reads - lastReads) / elapsed).rounded())])
+    lastReads = reads
+    start = link.timestamp
+    ticks = 0
+  }
+}
+
 private final class OsmiumVideoTexture: NSObject, FlutterTexture {
   private let registry: FlutterTextureRegistry
   private let frameLock = NSLock()
   private var framePending = false
+  private var readCount = 0
+  var textureReads: Int {
+    frameLock.lock()
+    defer { frameLock.unlock() }
+    return readCount
+  }
   private(set) var textureId: Int64?
   private(set) var surfaceId: Int64 = 0
 
@@ -446,6 +535,7 @@ private final class OsmiumVideoTexture: NSObject, FlutterTexture {
   func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
     frameLock.lock()
     let id = surfaceId
+    readCount += 1
     frameLock.unlock()
     return OsmiumMac_CopyPixelBuffer(id).map { Unmanaged.passRetained($0) }
   }

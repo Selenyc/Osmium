@@ -1,3 +1,4 @@
+// Modified for the personal iPad build: remember the automatic Super Screen limit.
 import 'dart:math' as math;
 
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
@@ -97,6 +98,7 @@ class OsmiumSettings {
     this.autoShowIme = false,
     this.altCapsLockAsAltTab = false,
     this.enableHaptics = true,
+    this.ipadSuperScreenHz = 120,
     this.desiredWidth = 1920,
     this.desiredHeight = 1080,
     this.desiredFps = 60,
@@ -159,6 +161,8 @@ class OsmiumSettings {
   final bool autoShowIme;
   final bool altCapsLockAsAltTab;
   final bool enableHaptics;
+  /// Zero disables automatic switching. Normal streaming settings stay separate.
+  final int ipadSuperScreenHz;
   final int desiredWidth;
   final int desiredHeight;
   final int desiredFps;
@@ -309,6 +313,7 @@ class OsmiumSettings {
     bool? autoShowIme,
     bool? altCapsLockAsAltTab,
     bool? enableHaptics,
+    int? ipadSuperScreenHz,
     int? desiredWidth,
     int? desiredHeight,
     int? desiredFps,
@@ -372,6 +377,7 @@ class OsmiumSettings {
       altCapsLockAsAltTab:
           altCapsLockAsAltTab ?? this.altCapsLockAsAltTab,
       enableHaptics: enableHaptics ?? this.enableHaptics,
+      ipadSuperScreenHz: ipadSuperScreenHz ?? this.ipadSuperScreenHz,
       desiredWidth: desiredWidth ?? this.desiredWidth,
       desiredHeight: desiredHeight ?? this.desiredHeight,
       desiredFps: desiredFps ?? this.desiredFps,
@@ -439,6 +445,7 @@ class OsmiumSettings {
     'autoShowIme': autoShowIme,
     'altCapsLockAsAltTab': altCapsLockAsAltTab,
     'enableHaptics': enableHaptics,
+    'ipadSuperScreenHz': ipadSuperScreenHz,
     'desiredWidth': desiredWidth,
     'desiredHeight': desiredHeight,
     'desiredFps': desiredFps,
@@ -597,6 +604,11 @@ class OsmiumSettings {
       autoShowIme: json['autoShowIme'] == true,
       altCapsLockAsAltTab: json['altCapsLockAsAltTab'] == true,
       enableHaptics: json['enableHaptics'] != false,
+      ipadSuperScreenHz: switch (json['ipadSuperScreenHz']) {
+        null || 120 => 120,
+        60 => 60,
+        _ => 0,
+      },
       desiredWidth: (json['desiredWidth'] as num?)?.toInt() ?? 1920,
       desiredHeight: (json['desiredHeight'] as num?)?.toInt() ?? 1080,
       desiredFps: ((json['desiredFps'] as num?)?.toInt() ?? 60).clamp(

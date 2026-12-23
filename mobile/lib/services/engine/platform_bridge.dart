@@ -1,3 +1,4 @@
+// Modified for the personal iPad build: report device type and power limits.
 import 'dart:async';
 import 'dart:io';
 
@@ -14,7 +15,7 @@ class NativeSurfaceInfo {
   final int surfaceHandleId;
 }
 
-/// Physical screen characteristics reported by the native Android layer.
+/// Physical screen characteristics reported by the native platform.
 class NativeDisplayMetrics {
   const NativeDisplayMetrics({
     required this.widthPx,
@@ -26,6 +27,8 @@ class NativeDisplayMetrics {
     required this.physicalWidthMm,
     required this.physicalHeightMm,
     required this.isPortrait,
+    this.isIpad = false,
+    this.lowPowerMode = false,
   });
 
   final int widthPx;
@@ -37,6 +40,8 @@ class NativeDisplayMetrics {
   final double physicalWidthMm;
   final double physicalHeightMm;
   final bool isPortrait;
+  final bool isIpad;
+  final bool lowPowerMode;
 }
 
 sealed class NativeInputEvent {
@@ -372,6 +377,8 @@ class PlatformBridge {
         physicalWidthMm: (res['physicalWidthMm'] as num?)?.toDouble() ?? 0,
         physicalHeightMm: (res['physicalHeightMm'] as num?)?.toDouble() ?? 0,
         isPortrait: res['isPortrait'] == true,
+        isIpad: Platform.isIOS && res['isIpad'] == true,
+        lowPowerMode: res['lowPowerMode'] == true,
       );
     } catch (_) {
       return null;
@@ -535,7 +542,7 @@ class PlatformBridge {
     required int textureId,
     required int fps,
   }) async {
-    if (!Platform.isAndroid && !isHarmonyOS) return;
+    if (!_hasMobileBridge) return;
     try {
       await _methodChannel.invokeMethod<void>('setVideoFrameRate', {
         'textureId': textureId,

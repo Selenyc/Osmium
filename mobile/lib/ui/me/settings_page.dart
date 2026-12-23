@@ -1,3 +1,4 @@
+// Modified for the personal iPad build: expose automatic Super Screen controls.
 import 'dart:async';
 import 'dart:io';
 
@@ -408,6 +409,11 @@ class ControlSettingsPage extends ConsumerWidget {
   }
 }
 
+final _isIpadProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final metrics = await ref.watch(platformBridgeProvider).getDisplayMetrics();
+  return metrics?.isIpad == true;
+});
+
 /// Video & Performance Settings sub-page opened from the Me tab menu.
 class VideoSettingsPage extends ConsumerWidget {
   const VideoSettingsPage({super.key});
@@ -457,6 +463,8 @@ class VideoSettingsPage extends ConsumerWidget {
 
     final resolutionOptions = s.streamResolutionOptions();
     final frameRateOptions = s.streamFrameRateOptions();
+    final ipad = Platform.isIOS && ref.watch(_isIpadProvider).asData?.value == true;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
 
     final bitrateOptions = s.unlockBitrate
         ? _bitratesUnlocked
@@ -481,6 +489,22 @@ class VideoSettingsPage extends ConsumerWidget {
                     MobileCard(
                       child: Column(
                         children: [
+                          if (ipad) ...[
+                            MobileOptionTile<int>(
+                              title: zh ? 'iPad 自动超级屏' : 'Auto Super Screen on iPad',
+                              subtitle: zh
+                                  ? '连接同账号电脑时匹配 iPad 横屏分辨率。电脑实体屏会暂时黑屏，退出后恢复。低电量模式最高 60 Hz。'
+                                  : 'Match the iPad in landscape on same-account PCs. Physical monitors go dark until you exit. Low Power Mode caps this at 60 Hz.',
+                              options: const [120, 60, 0],
+                              value: s.ipadSuperScreenHz,
+                              labelFor: (hz) => hz == 0
+                                  ? (zh ? '关闭' : 'Off')
+                                  : (zh ? '最高 $hz Hz' : 'Up to $hz Hz'),
+                              onSelected: (hz) =>
+                                  update(s.copyWith(ipadSuperScreenHz: hz)),
+                            ),
+                            const MobileDivider(),
+                          ],
                           MobileOptionTile<StreamDisplayOption<StreamResolution>>(
                             title: context.l10n.streamResolution,
                             options: resolutionOptions.choices,
