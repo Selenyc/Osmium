@@ -31,7 +31,6 @@ class SessionRail extends StatefulWidget {
   static const double portraitHeight = 60;
 
   static const Key railKey = ValueKey('session-rail');
-  static const Key foldButtonKey = ValueKey('session-rail-fold');
   static const Key expandButtonKey = ValueKey('session-rail-expand');
 
   const SessionRail({
@@ -136,20 +135,24 @@ class _SessionRailState extends State<SessionRail>
             ),
           ),
           child: Padding(
-            padding: pad + const EdgeInsets.all(8),
+            padding: pad,
             child: SessionMenuBall(
               key: ValueKey(landscape),
               buttonKey: SessionRail.expandButtonKey,
+              active: widget.showBall,
               landscape: landscape,
               onOpen: () => _setFolded(false),
             ),
           ),
         ),
         if (expanded)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            excludeFromSemantics: true,
-            onTap: () => _setFolded(true),
+          Semantics(
+            button: true,
+            label: MaterialLocalizations.of(context).closeButtonTooltip,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _setFolded(true),
+            ),
           ),
         Positioned(
           top: landscape ? 0 : null,
@@ -182,7 +185,6 @@ class _SessionRailState extends State<SessionRail>
                   OsmiumHaptics.selection();
                   action.onTap();
                 },
-                onFold: () => _setFolded(true),
               ),
             ),
           ),
@@ -199,7 +201,6 @@ class _DockedRailBody extends StatelessWidget {
     required this.pad,
     required this.actions,
     required this.onAction,
-    required this.onFold,
   });
 
   final bool isLandscape;
@@ -207,7 +208,6 @@ class _DockedRailBody extends StatelessWidget {
   final EdgeInsets pad;
   final List<SessionRailAction> actions;
   final ValueChanged<SessionRailAction> onAction;
-  final VoidCallback onFold;
 
   @override
   Widget build(BuildContext context) {
@@ -235,65 +235,44 @@ class _DockedRailBody extends StatelessWidget {
 
   Widget _buildLandscape() {
     return Padding(
-      padding: EdgeInsets.fromLTRB(4, pad.top + 8, pad.right, pad.bottom + 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                return SingleChildScrollView(
-                  primary: false,
-                  dragStartBehavior: DragStartBehavior.down,
-                  physics: const ClampingScrollPhysics(),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
+      padding: EdgeInsets.fromLTRB(
+        4,
+        pad.top + 8,
+        pad.right + 4,
+        pad.bottom + 8,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            primary: false,
+            dragStartBehavior: DragStartBehavior.down,
+            physics: const ClampingScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final action in actions)
+                    _RailButton(
+                      action: action,
+                      landscape: true,
+                      compact: constraints.maxHeight < actions.length * 60,
+                      onTap: () => onAction(action),
                     ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final action in actions)
-                          _RailButton(
-                            action: action,
-                            landscape: true,
-                            compact:
-                                constraints.maxHeight < actions.length * 60,
-                            onTap: () => onAction(action),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          Center(
-            child: _RailPressable(
-              key: SessionRail.foldButtonKey,
-              onTap: onFold,
-              child: SizedBox(
-                width: 20,
-                height: 72,
-                child: Icon(
-                  Icons.keyboard_arrow_right_rounded,
-                  size: 20,
-                  color: Colors.white.withValues(alpha: 0.72),
-                ),
+                ],
               ),
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 
   Widget _buildPortrait() {
     return Padding(
-      padding: EdgeInsets.fromLTRB(pad.left + 4, 0, pad.right + 2, pad.bottom),
+      padding: EdgeInsets.fromLTRB(pad.left + 4, 0, pad.right + 4, pad.bottom),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           for (final action in actions)
             Expanded(
@@ -303,19 +282,6 @@ class _DockedRailBody extends StatelessWidget {
                 onTap: () => onAction(action),
               ),
             ),
-          _RailPressable(
-            key: SessionRail.foldButtonKey,
-            onTap: onFold,
-            child: SizedBox(
-              width: 24,
-              height: SessionRail.portraitHeight,
-              child: Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 17,
-                color: Colors.white.withValues(alpha: 0.72),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -385,7 +351,6 @@ class _RailButton extends StatelessWidget {
 
 class _RailPressable extends StatefulWidget {
   const _RailPressable({
-    super.key,
     required this.onTap,
     required this.child,
     this.onLongPress,

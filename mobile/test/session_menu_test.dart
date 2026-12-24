@@ -49,7 +49,7 @@ class _Session extends RemoteSessionController {
 }
 
 final _open = find.byKey(SessionRail.expandButtonKey);
-final _close = find.byKey(SessionRail.foldButtonKey);
+final _dock = find.byKey(SessionRail.railKey);
 
 Future<void> _showSession(WidgetTester tester, Size size) async {
   tester.view.devicePixelRatio = 1;
@@ -226,7 +226,7 @@ void main() {
     expect(tester.getCenter(_open), origin + delta);
     await tester.tap(_open);
     await tester.pumpAndSettle();
-    await tester.tap(_close);
+    await tester.tapAt(const Offset(80, 80));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 40));
     await tester.tapAt(tester.getCenter(keyboard));
@@ -237,11 +237,27 @@ void main() {
     expect(taps, 0);
     await tester.tapAt(origin);
     expect(taps, 1);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    final tucked = tester.getCenter(_open);
+    expect(tucked.dx, greaterThan(origin.dx));
+    await tester.tapAt(origin + delta);
+    await tester.pumpAndSettle();
+    expect(taps, 2);
+    expect(tester.getCenter(_open), tucked);
+    await tester.tapAt(tucked);
+    await tester.pumpAndSettle();
+    expect(taps, 2);
+    expect(_dock, findsOneWidget);
+    await tester.tapAt(const Offset(80, 80));
+    await tester.pumpAndSettle();
+    expect(taps, 2);
+    expect(tester.getCenter(_open), origin + delta);
     refresh(() => visible = false);
     await tester.pumpAndSettle();
     expect(_open, findsNothing);
     await tester.tapAt(origin + delta);
-    expect(taps, 2);
+    expect(taps, 3);
   });
 
   testWidgets(
@@ -289,6 +305,124 @@ void main() {
     },
   );
 
+  testWidgets('the idle app icon docks, fades, and opens with one edge tap', (
+    tester,
+  ) async {
+    const screen = Size(1024, 768);
+    await _showSession(tester, screen);
+    final video = find.byType(Texture);
+    final originalVideo = tester.getRect(video);
+    final start = tester.getCenter(_open);
+    final image = find.descendant(of: _open, matching: find.byType(Image));
+    expect(image, findsOneWidget);
+    expect(
+      tester.widget<Image>(image).image,
+      isA<AssetImage>().having(
+        (a) => a.assetName,
+        'asset',
+        'assets/images/osmium_logo.png',
+      ),
+    );
+    final fade = find.descendant(of: _open, matching: find.byType(Opacity));
+    double opacity() => tester.widget<Opacity>(fade).opacity;
+    expect(opacity(), 1);
+    await tester.pump(const Duration(milliseconds: 2450));
+    expect(tester.getCenter(_open), start);
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump(const Duration(milliseconds: 168));
+    expect(opacity(), inExclusiveRange(0.45, 1));
+    expect(
+      tester.getCenter(image).dx,
+      inExclusiveRange(start.dx, screen.width),
+    );
+    await tester.pumpAndSettle();
+    expect(opacity(), closeTo(0.45, 0.001));
+    expect(tester.getCenter(image), Offset(screen.width, start.dy));
+    expect(tester.getRect(video), originalVideo);
+    await tester.tapAt(Offset(screen.width - 12, start.dy));
+    await tester.pumpAndSettle();
+    expect(_dock, findsOneWidget);
+    expect(_open, findsNothing);
+    expect(find.byIcon(Icons.keyboard_arrow_right_rounded), findsNothing);
+    expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.tapAt(const Offset(55, 45));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(_open), start);
+    expect(opacity(), 1);
+    expect(tester.getRect(video), originalVideo);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'idle follows the nearest side without overwriting drag positions',
+    (tester) async {
+      tester.view.padding = const FakeViewPadding(
+        left: 28,
+        right: 18,
+        bottom: 16,
+      );
+      const portrait = Size(600, 900);
+      await _showSession(tester, portrait);
+      final logo = find.descendant(of: _open, matching: find.byType(Image));
+      const custom = Offset(188, 413);
+      await tester.drag(_open, custom - tester.getCenter(_open));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_open), custom);
+      final hold = await tester.startGesture(custom);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_open), custom);
+      await hold.cancel();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(logo), const Offset(28, 413));
+      expect(_open.hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(42, 413));
+      await tester.pumpAndSettle();
+      expect(_dock, findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
+      await tester.tapAt(const Offset(222, 77));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_open), custom);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.dragFrom(const Offset(40, 413), const Offset(350, 96));
+      await tester.pumpAndSettle();
+      final dragged = tester.getCenter(_open);
+      expect(dragged.dx, closeTo(378, 1));
+      expect(dragged.dy, closeTo(509, 1));
+      expect(_dock, findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(logo).dx, portrait.width - 18);
+      tester.view.physicalSize = const Size(900, 600);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(logo).dx, 900 - 18 - 32);
+      tester.view.physicalSize = portrait;
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_open), dragged);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('reduced motion tucks the ball without sliding', (tester) async {
+    final platform = tester.binding.platformDispatcher;
+    platform.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(platform.clearAccessibilityFeaturesTestValue);
+    await _showSession(tester, const Size(1024, 768));
+    await tester.pump(const Duration(seconds: 4));
+    final logo = find.descendant(of: _open, matching: find.byType(Image));
+    expect(tester.getCenter(logo).dx, 1024);
+    await tester.tap(_open);
+    await tester.pump();
+    expect(_dock, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('manually opened keyboard returns to the rail on outside tap', (
     tester,
   ) async {
@@ -301,11 +435,11 @@ void main() {
     final cover = tester.widget<VirtualKeyboardOverlay>(keyboard).cover!;
     expect(cover.value.height, greaterThan(0));
     expect(_open, findsNothing);
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     await tester.tapAt(const Offset(90, 56));
     await tester.pumpAndSettle();
     expect(cover.value.height, 0);
-    expect(_close, findsOneWidget);
+    expect(_dock, findsOneWidget);
     await tester.tapAt(const Offset(90, 56));
     await tester.pumpAndSettle();
     expect(_open, findsOneWidget);
@@ -331,7 +465,7 @@ void main() {
     );
     await tester.tapAt(corner);
     await tester.pumpAndSettle();
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     expect(tester.getCenter(_open), position);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -351,10 +485,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<SessionView>(session).touchSchemePickerOpen, isTrue);
     expect(_open, findsNothing);
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     await tester.tapAt(const Offset(72, 460));
     await tester.pumpAndSettle();
-    expect(_close, findsOneWidget);
+    expect(_dock, findsOneWidget);
     expect(enabled(), isFalse);
     await tester.tap(find.byIcon(Icons.tune_rounded));
     await tester.pumpAndSettle();
@@ -362,10 +496,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<SessionView>(session).portMappingOpen, isTrue);
     expect(_open, findsNothing);
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     await tester.tapAt(const Offset(60, 42));
     await tester.pumpAndSettle();
-    expect(_close, findsOneWidget);
+    expect(_dock, findsOneWidget);
     await tester.tapAt(const Offset(60, 42));
     await tester.pumpAndSettle();
     expect(_open, findsOneWidget);
@@ -414,7 +548,7 @@ void main() {
     tester.view.physicalSize = const Size(600, 960);
     await tester.pumpAndSettle();
     expect(_open, findsNothing);
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     expect(
       tester
           .widget<ControlPanelSheet>(find.byType(ControlPanelSheet))
@@ -452,7 +586,7 @@ void main() {
       final leaving = tester.getRect(rail);
       expect(leaving.left, greaterThan(rest.left));
       expect(leaving.left, lessThan(1024));
-      expect(_close.hitTestable(), findsNothing);
+      expect(find.byIcon(Icons.tune_rounded).hitTestable(), findsNothing);
       expect(surface, findsNothing);
       await tester.pump(const Duration(milliseconds: 120));
       expect(rail, findsNothing);
@@ -556,12 +690,12 @@ void main() {
       finger.up().copyWith(position: const Offset(42, 178)),
     );
     await tester.pumpAndSettle();
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     expect(tester.getCenter(_open), const Offset(32, 178));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('narrow windows keep close reachable through quick toggles', (
+  testWidgets('narrow windows dismiss on outside taps during quick toggles', (
     tester,
   ) async {
     await _showSession(tester, const Size(660, 240));
@@ -569,13 +703,14 @@ void main() {
       await tester.tap(_open);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 210));
-      await tester.tap(_close.hitTestable().last);
+      expect(_dock, findsOneWidget);
+      await tester.tapAt(const Offset(54, 66));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 176));
     }
     await tester.pumpAndSettle();
     expect(_open, findsOneWidget);
-    expect(_close, findsNothing);
+    expect(_dock, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -606,6 +741,17 @@ void main() {
       fixed();
       final wide = size.width > size.height;
       final rail = tester.getRect(find.byKey(SessionRail.railKey));
+      expect(
+        find.descendant(
+          of: _dock,
+          matching: find.byIcon(
+            wide
+                ? Icons.keyboard_arrow_right_rounded
+                : Icons.keyboard_arrow_down_rounded,
+          ),
+        ),
+        findsNothing,
+      );
       expect(rail.right, size.width);
       expect(rail.bottom, size.height);
       expect(rail.width, wide ? 76 : size.width);
@@ -613,19 +759,19 @@ void main() {
       await tester.tap(find.byIcon(Icons.tune_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 45));
-      expect(_close.hitTestable(), findsNothing);
+      expect(find.byIcon(Icons.tune_rounded).hitTestable(), findsNothing);
       await tester.pumpAndSettle();
       fixed();
       final controls = find.byType(ControlPanelSheet);
       expect(tester.widget<ControlPanelSheet>(controls).visible, isTrue);
       expect(_open, findsNothing);
-      expect(_close, findsNothing);
+      expect(_dock, findsNothing);
       await tester.tapAt(const Offset(48, 40));
       await tester.pumpAndSettle();
       fixed();
       expect(tester.widget<ControlPanelSheet>(controls).visible, isFalse);
       expect(_open, findsNothing);
-      expect(_close, findsOneWidget);
+      expect(_dock, findsOneWidget);
       await tester.tapAt(const Offset(48, 40));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));

@@ -13,11 +13,13 @@ class SessionMenuBall extends StatefulWidget {
   const SessionMenuBall({
     super.key,
     required this.buttonKey,
+    required this.active,
     required this.landscape,
     required this.onOpen,
   });
 
   final Key buttonKey;
+  final bool active;
   final bool landscape;
   final VoidCallback onOpen;
 
@@ -25,7 +27,19 @@ class SessionMenuBall extends StatefulWidget {
   State<SessionMenuBall> createState() => _SessionMenuBallState();
 }
 
-class _SessionMenuBallState extends State<SessionMenuBall> {
+class _SessionMenuBallState extends State<SessionMenuBall>
+    with SingleTickerProviderStateMixin {
+  static const _idleDelay = Duration(seconds: 3);
+  static const _slide = Interval(0.16, 1, curve: Curves.easeInOutCubic);
+  static const _fade = Interval(0, 0.7, curve: Curves.easeOut);
+  static const double _margin = 8;
+  static const double _idleOpacity = 0.45;
+  late final AnimationController _idle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+  );
+  Timer? _timer;
+
   static const double _extent = 48;
   static const double _snapDistance = 24;
   static const double _slop = 7;
@@ -38,6 +52,7 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
   Offset _position = _initial;
   PointerDownEvent? _down;
   Offset _origin = Offset.zero;
+  Offset _beforeDrag = Offset.zero;
   bool _dragging = false;
   bool _touched = false;
 
@@ -45,6 +60,43 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
   void initState() {
     super.initState();
     unawaited(_restore());
+    _scheduleIdle();
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionMenuBall oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active == widget.active) return;
+    _timer?.cancel();
+    _idle.stop();
+    if (_down != null) _position = _beforeDrag;
+    _down = null;
+    _dragging = false;
+    if (widget.active) {
+      // Start a fresh visible interval when the dock has been dismissed.
+      _idle.value = 0;
+      _scheduleIdle();
+    }
+  }
+
+  void _scheduleIdle() {
+    _timer?.cancel();
+    if (!widget.active || _down != null) return;
+    _timer = Timer(_idleDelay, () {
+      if (!mounted || !widget.active || _down != null) return;
+      if (OsmiumMotion.reduced(context)) {
+        _idle.value = 1;
+      } else {
+        _idle.forward();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _idle.dispose();
+    super.dispose();
   }
 
   Future<void> _restore() async {
@@ -74,10 +126,20 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
     }
   }
 
-  void _start(PointerDownEvent event) {
-    if (_down != null || event.buttons != kPrimaryButton) return;
+  void _start(PointerDownEvent event, double shift, Size travel) {
+    if (!widget.active || _down != null || event.buttons != kPrimaryButton) {
+      return;
+    }
+    _timer?.cancel();
+    _idle.stop();
     _touched = true;
-    _origin = _position;
+    _beforeDrag = _position;
+    // Anchor a drag to the icon the finger actually touched, even halfway
+    // through docking. Only a completed drag can change the saved position.
+    _origin = Offset(
+      _position.dx + (travel.width > 0 ? shift / travel.width : 0),
+      _position.dy,
+    );
     setState(() => _down = event);
   }
 
@@ -95,6 +157,7 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
     if (start == null || start.pointer != event.pointer) return;
     final delta = event.position - start.position;
     if (!_dragging && delta.distance < _slop) return;
+    if (!_dragging) _idle.value = 0;
     setState(() {
       _dragging = true;
       _position = _translated(delta, travel);
@@ -112,8 +175,9 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
       _down = null;
       _dragging = false;
       if (event is PointerCancelEvent) {
-        _position = _origin;
+        _position = _beforeDrag;
       } else if (moved) {
+        _idle.value = 0;
         _position = _translated(delta, travel);
         final x = _position.dx;
         if (travel.width > 0 &&
@@ -122,6 +186,7 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
         }
       }
     });
+    _scheduleIdle();
     if (event is PointerCancelEvent) return;
     if (moved) {
       unawaited(_save(_key, _position));
@@ -137,45 +202,77 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
     return LayoutBuilder(
       builder: (context, area) {
         final size = math.min(_extent, math.min(area.maxWidth, area.maxHeight));
-        final travel = Size(area.maxWidth - size, area.maxHeight - size);
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            AnimatedPositioned(
-              duration: pressed || !_touched ? Duration.zero : duration,
-              curve: Curves.easeOutCubic,
-              left: _position.dx * travel.width,
-              top: _position.dy * travel.height,
-              width: size,
-              height: size,
-              child: Semantics(
-                button: true,
-                label: MaterialLocalizations.of(context).showMenuTooltip,
-                onTap: widget.onOpen,
-                child: Listener(
-                  key: widget.buttonKey,
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: _start,
-                  onPointerMove: (event) => _move(event, travel),
-                  onPointerUp: (event) => _finish(event, travel),
-                  onPointerCancel: (event) => _finish(event, travel),
+        if (size <= 0) return const SizedBox.shrink();
+        final insetX = math.min(_margin, (area.maxWidth - size) / 2);
+        final insetY = math.min(_margin, (area.maxHeight - size) / 2);
+        final travel = Size(
+          area.maxWidth - size - 2 * insetX,
+          area.maxHeight - size - 2 * insetY,
+        );
+        final left = insetX + _position.dx * travel.width;
+        final edge = _position.dx < 0.5 ? 0.0 : area.maxWidth;
+        final distance = edge - (left + size / 2);
+        // Clip to the usable session area, not to the icon's saved bounds.
+        return ClipRect(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedPositioned(
+                duration: pressed || !_touched ? Duration.zero : duration,
+                curve: Curves.easeOutCubic,
+                left: left,
+                top: insetY + _position.dy * travel.height,
+                width: size,
+                height: size,
+                child: AnimatedBuilder(
+                  animation: _idle,
+                  builder: (context, icon) {
+                    final progress = _slide.transform(_idle.value);
+                    final shift = distance * progress;
+                    // Leave a little more touch area than the visible half.
+                    final extra = distance.sign * insetX * progress;
+                    return Transform.translate(
+                      offset: Offset(shift - extra, 0),
+                      child: Semantics(
+                        button: true,
+                        label: MaterialLocalizations.of(context)
+                            .showMenuTooltip,
+                        onTap: widget.onOpen,
+                        child: Listener(
+                          key: widget.buttonKey,
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (event) =>
+                              _start(event, shift, travel),
+                          onPointerMove: (event) => _move(event, travel),
+                          onPointerUp: (event) => _finish(event, travel),
+                          onPointerCancel: (event) => _finish(event, travel),
+                          child: Transform.translate(
+                            offset: Offset(extra, 0),
+                            transformHitTests: false,
+                            child: Opacity(
+                              opacity: pressed
+                                  ? 1
+                                  : 1 -
+                                        (1 - _idleOpacity) *
+                                            _fade.transform(_idle.value),
+                              child: icon,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                   child: RepaintBoundary(
                     child: Center(
                       child: AnimatedContainer(
                         duration: duration,
                         width: pressed ? 46 : 42,
                         height: pressed ? 46 : 42,
-                        decoration: BoxDecoration(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
                           shape: BoxShape.circle,
-                          color: pressed
-                              ? const Color(0xE323303D)
-                              : const Color(0xAD101824),
-                          border: Border.all(
-                            color: pressed
-                                ? const Color(0xBFFFFFFF)
-                                : const Color(0x61FFFFFF),
-                          ),
-                          boxShadow: const [
+                          color: Color(0xFFF3F6FE),
+                          boxShadow: [
                             BoxShadow(
                               color: Color(0x40000000),
                               blurRadius: 10,
@@ -183,18 +280,18 @@ class _SessionMenuBallState extends State<SessionMenuBall> {
                             ),
                           ],
                         ),
-                        child: const Icon(
-                          Icons.widgets_rounded,
-                          color: Color(0xF5FFFFFF),
-                          size: 22,
+                        child: Image.asset(
+                          'assets/images/osmium_logo.png',
+                          fit: BoxFit.contain,
+                          excludeFromSemantics: true,
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
