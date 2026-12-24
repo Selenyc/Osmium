@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.use_intel_runner && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ inputs.use_intel_runner && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 45
     defaults:
       run:
