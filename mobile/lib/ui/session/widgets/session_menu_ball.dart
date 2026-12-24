@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -126,7 +127,7 @@ class _SessionMenuBallState extends State<SessionMenuBall>
     }
   }
 
-  void _start(PointerDownEvent event, double shift, Size travel) {
+  void _start(PointerDownEvent event, Offset shift, Size travel) {
     if (!widget.active || _down != null || event.buttons != kPrimaryButton) {
       return;
     }
@@ -137,8 +138,8 @@ class _SessionMenuBallState extends State<SessionMenuBall>
     // Anchor a drag to the icon the finger actually touched, even halfway
     // through docking. Only a completed drag can change the saved position.
     _origin = Offset(
-      _position.dx + (travel.width > 0 ? shift / travel.width : 0),
-      _position.dy,
+      _position.dx + (travel.width > 0 ? shift.dx / travel.width : 0),
+      _position.dy + (travel.height > 0 ? shift.dy / travel.height : 0),
     );
     setState(() => _down = event);
   }
@@ -195,24 +196,67 @@ class _SessionMenuBallState extends State<SessionMenuBall>
     }
   }
 
+  // Side padding covers an entire strip, but a camera hole occupies only
+  // part of it. Use the physical edge and move just far enough to clear it.
+  static double _edgeY(
+    List<ui.DisplayFeature> features,
+    Offset target,
+    double radius,
+    double minY,
+    double maxY,
+  ) {
+    final obstacles = [
+      for (final f in features)
+        if (f.type == ui.DisplayFeatureType.cutout &&
+            f.bounds.left < target.dx + radius &&
+            f.bounds.right > target.dx - radius)
+          f.bounds.inflate(radius + _margin),
+    ];
+    bool clear(double y) => obstacles.every((r) => y <= r.top || y >= r.bottom);
+    if (clear(target.dy)) return target.dy;
+    double? best;
+    for (final rect in obstacles) {
+      for (final y in [rect.top, rect.bottom]) {
+        if (y < minY || y > maxY || !clear(y)) continue;
+        if (best == null || (y - target.dy).abs() < (best - target.dy).abs()) {
+          best = y;
+        }
+      }
+    }
+    return best ?? target.dy;
+  }
+
   @override
   Widget build(BuildContext context) {
     final pressed = _down != null;
+    final pad = MediaQuery.paddingOf(context);
+    final features = MediaQuery.displayFeaturesOf(context);
     final duration = OsmiumMotion.durationOr(context, OsmiumMotion.quick);
     return LayoutBuilder(
       builder: (context, area) {
-        final size = math.min(_extent, math.min(area.maxWidth, area.maxHeight));
+        final safeWidth = area.maxWidth - pad.horizontal;
+        final safeHeight = area.maxHeight - pad.vertical;
+        final size = math.min(_extent, math.min(safeWidth, safeHeight));
         if (size <= 0) return const SizedBox.shrink();
-        final insetX = math.min(_margin, (area.maxWidth - size) / 2);
-        final insetY = math.min(_margin, (area.maxHeight - size) / 2);
+        final insetX = math.min(_margin, (safeWidth - size) / 2);
+        final insetY = math.min(_margin, (safeHeight - size) / 2);
         final travel = Size(
-          area.maxWidth - size - 2 * insetX,
-          area.maxHeight - size - 2 * insetY,
+          safeWidth - size - 2 * insetX,
+          safeHeight - size - 2 * insetY,
         );
-        final left = insetX + _position.dx * travel.width;
-        final edge = _position.dx < 0.5 ? 0.0 : area.maxWidth;
-        final distance = edge - (left + size / 2);
-        // Clip to the usable session area, not to the icon's saved bounds.
+        final left = pad.left + insetX + _position.dx * travel.width;
+        final top = pad.top + insetY + _position.dy * travel.height;
+        final center = Offset(left + size / 2, top + size / 2);
+        final edge = center.dx < area.maxWidth / 2 ? 0.0 : area.maxWidth;
+        final minY = pad.top + insetY + size / 2;
+        final y = _edgeY(
+          features,
+          Offset(edge, center.dy),
+          size / 2,
+          minY,
+          minY + travel.height,
+        );
+        final distance = Offset(edge, y) - center;
         return ClipRect(
           child: Stack(
             clipBehavior: Clip.none,
@@ -221,7 +265,7 @@ class _SessionMenuBallState extends State<SessionMenuBall>
                 duration: pressed || !_touched ? Duration.zero : duration,
                 curve: Curves.easeOutCubic,
                 left: left,
-                top: insetY + _position.dy * travel.height,
+                top: top,
                 width: size,
                 height: size,
                 child: AnimatedBuilder(
@@ -230,9 +274,9 @@ class _SessionMenuBallState extends State<SessionMenuBall>
                     final progress = _slide.transform(_idle.value);
                     final shift = distance * progress;
                     // Leave a little more touch area than the visible half.
-                    final extra = distance.sign * insetX * progress;
+                    final extra = distance.dx.sign * insetX * progress;
                     return Transform.translate(
-                      offset: Offset(shift - extra, 0),
+                      offset: shift - Offset(extra, 0),
                       child: Semantics(
                         button: true,
                         label: MaterialLocalizations.of(context)

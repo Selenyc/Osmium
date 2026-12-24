@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart' show MiuixTheme, MiuixThemeData;
 import 'package:flutter_test/flutter_test.dart';
@@ -377,9 +379,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      expect(tester.getCenter(logo), const Offset(28, 413));
+      expect(tester.getCenter(logo), const Offset(0, 413));
       expect(_open.hitTestable(), findsOneWidget);
-      await tester.tapAt(const Offset(42, 413));
+      await tester.tapAt(const Offset(12, 413));
       await tester.pumpAndSettle();
       expect(_dock, findsOneWidget);
       expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
@@ -388,15 +390,15 @@ void main() {
       expect(tester.getCenter(_open), custom);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      await tester.dragFrom(const Offset(40, 413), const Offset(350, 96));
+      await tester.dragFrom(const Offset(12, 413), const Offset(350, 96));
       await tester.pumpAndSettle();
       final dragged = tester.getCenter(_open);
-      expect(dragged.dx, closeTo(378, 1));
+      expect(dragged.dx, closeTo(350, 1));
       expect(dragged.dy, closeTo(509, 1));
       expect(_dock, findsNothing);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      expect(tester.getCenter(logo).dx, portrait.width - 18);
+      expect(tester.getCenter(logo).dx, portrait.width);
       tester.view.physicalSize = const Size(900, 600);
       await tester.pumpAndSettle();
       expect(tester.getCenter(logo).dx, 900 - 18 - 32);
@@ -406,6 +408,44 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final left in [true, false]) {
+    testWidgets('dock on the real edge around camera cutouts (left: $left)', (
+      tester,
+    ) async {
+      const size = Size(1280, 800);
+      tester.view.padding = FakeViewPadding(
+        left: left ? 68 : 0,
+        right: left ? 0 : 68,
+      );
+      final cutout = Rect.fromLTWH(left ? 0 : 1212, 309, 68, 62);
+      tester.view.displayFeatures = [
+        ui.DisplayFeature(
+          bounds: cutout,
+          type: ui.DisplayFeatureType.cutout,
+          state: ui.DisplayFeatureState.unknown,
+        ),
+      ];
+      await _showSession(tester, size);
+      final saved = Offset(left ? 302 : 978, 332);
+      await tester.drag(_open, saved - tester.getCenter(_open));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      final logo = find.descendant(of: _open, matching: find.byType(Image));
+      final center = tester.getCenter(logo);
+      expect(center.dx, left ? 0 : size.width);
+      expect(center.dy, cutout.top - 32);
+      expect(cutout.overlaps(tester.getRect(_open)), isFalse);
+      await tester.tapAt(Offset(left ? 12 : size.width - 12, center.dy));
+      await tester.pumpAndSettle();
+      expect(_dock, findsOneWidget);
+      await tester.tapAt(const Offset(135, 93));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_open), saved);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('reduced motion tucks the ball without sliding', (tester) async {
     final platform = tester.binding.platformDispatcher;

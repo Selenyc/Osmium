@@ -134,15 +134,12 @@ class _SessionRailState extends State<SessionRail>
               child: Opacity(opacity: _ball.value, child: child),
             ),
           ),
-          child: Padding(
-            padding: pad,
-            child: SessionMenuBall(
-              key: ValueKey(landscape),
-              buttonKey: SessionRail.expandButtonKey,
-              active: widget.showBall,
-              landscape: landscape,
-              onOpen: () => _setFolded(false),
-            ),
+          child: SessionMenuBall(
+            key: ValueKey(landscape),
+            buttonKey: SessionRail.expandButtonKey,
+            active: widget.showBall,
+            landscape: landscape,
+            onOpen: () => _setFolded(false),
           ),
         ),
         if (expanded)
