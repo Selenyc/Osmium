@@ -123,6 +123,7 @@ Future<void> _showSession(WidgetTester tester, Size size) async {
                 ),
                 TouchSchemePickerOverlay(
                   visible: picker,
+                  otherPanelOpen: panel || ports,
                   presets: const [],
                   activeId: '',
                   enabled: false,
@@ -607,7 +608,52 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('the dock leaves before Controls enters and returns in place', (
+  testWidgets('schemes start immediately from the rail but wait for Controls', (
+    tester,
+  ) async {
+    await _showSession(tester, const Size(1024, 768));
+    final picker = find.byType(TouchSchemePickerOverlay);
+    final opacity = find.descendant(of: picker, matching: find.byType(Opacity));
+    double alpha() => tester.widget<Opacity>(opacity.first).opacity;
+    await tester.tap(_open);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.gamepad_outlined));
+    await tester.pump();
+    expect(_dock, findsNothing, reason: 'hide the dock immediately');
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(alpha(), greaterThan(0));
+    expect(alpha(), lessThan(1));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(72, 460));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pumpAndSettle();
+    tester
+        .widget<SessionView>(find.byType(SessionView))
+        .onOpenTouchSchemePicker!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(alpha(), 0);
+    expect(_dock, findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(alpha(), greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('opening the keyboard hides the rail on the first frame', (
+    tester,
+  ) async {
+    await _showSession(tester, const Size(1024, 768));
+    await tester.tap(_open);
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byIcon(Icons.keyboard_alt_outlined));
+    await tester.pump();
+    expect(_dock, findsNothing, reason: 'hide the dock immediately');
+    expect(_open, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the rail hides as Controls opens and returns in place', (
     tester,
   ) async {
     await _showSession(tester, const Size(1024, 768));
@@ -622,15 +668,14 @@ void main() {
     final rest = tester.getRect(rail);
     await tester.tap(find.byIcon(Icons.tune_rounded));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 70));
-    final leaving = tester.getRect(rail);
-    expect(leaving.left, greaterThan(rest.left));
-    expect(leaving.left, lessThan(1024));
-    expect(find.byIcon(Icons.tune_rounded).hitTestable(), findsNothing);
-    expect(surface, findsNothing);
-    await tester.pump(const Duration(milliseconds: 120));
+    expect(rail, findsNothing, reason: 'hide the dock immediately');
+    await tester.pump(const Duration(milliseconds: 16));
     expect(rail, findsNothing);
     expect(surface, findsOneWidget);
+    final first = tester.getRect(surface);
+    expect(first.left, lessThan(1024));
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(tester.getRect(surface).left, lessThan(first.left));
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(80, 96));
     await tester.pump();
@@ -669,6 +714,14 @@ void main() {
       final rest = tester.getRect(_dock);
       expect(arriving, isNot(rest));
       await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pump();
+      expect(_dock, findsNothing, reason: 'hide the dock immediately');
+      for (var ms = 8; ms <= 260; ms += 8) {
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(_dock, findsNothing);
+        expect(surface, findsOneWidget, reason: 'panel at $ms ms');
+        expect(_open, findsNothing);
+      }
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(24, 28));
       await tester.pump();

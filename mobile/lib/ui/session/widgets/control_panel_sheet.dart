@@ -57,12 +57,14 @@ class ControlPanelSheet extends StatefulWidget {
     this.onOpenTouchEditor,
     this.railInset = 0,
     this.visible = true,
+    this.otherPanelOpen = false,
   });
 
   final RemoteSessionController controller;
   final SessionSignals signals;
   final double railInset;
   final bool visible;
+  final bool otherPanelOpen;
   final OsmiumSettings settings;
   final ValueChanged<OsmiumSettings> onSettingsChanged;
   final VoidCallback? onChangeExtendedDisplayResolution;
@@ -119,7 +121,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       _showNetworkDetail = false;
       _dragExtent = 0;
     }
-    SessionMenuMotion.change(context, _slide, widget.visible);
+    SessionMenuMotion.change(
+      context,
+      _slide,
+      widget.visible,
+      wait: oldWidget.otherPanelOpen ? SessionMenuMotion.panelOut : Duration.zero,
+    );
   }
 
   @override

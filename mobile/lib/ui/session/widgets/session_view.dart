@@ -638,6 +638,7 @@ class _SessionViewState extends State<SessionView>
                 settings: settings,
                 railInset: safeEdge,
                 visible: widget.panelOpen,
+                otherPanelOpen: menuPage && !widget.panelOpen,
                 touchEnabled: widget.touchEnabled,
                 activeTouchPresetName: widget.activeTouchPresetName,
                 onTouchEnabledChanged: widget.onTouchEnabledChanged,

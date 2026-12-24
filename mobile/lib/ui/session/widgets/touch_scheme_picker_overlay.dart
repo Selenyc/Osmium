@@ -24,6 +24,7 @@ class TouchSchemePickerOverlay extends StatefulWidget {
   const TouchSchemePickerOverlay({
     super.key,
     required this.visible,
+    this.otherPanelOpen = false,
     required this.presets,
     required this.activeId,
     required this.enabled,
@@ -40,6 +41,7 @@ class TouchSchemePickerOverlay extends StatefulWidget {
   });
 
   final bool visible;
+  final bool otherPanelOpen;
   final List<TouchLayoutPreset> presets;
   final String activeId;
   final bool enabled;
@@ -128,6 +130,9 @@ class _TouchSchemePickerOverlayState extends State<TouchSchemePickerOverlay>
         context,
         _fade,
         widget.visible,
+        wait: oldWidget.otherPanelOpen
+            ? SessionMenuMotion.panelOut
+            : Duration.zero,
         enter: SessionMenuMotion.pickerIn,
       );
     }

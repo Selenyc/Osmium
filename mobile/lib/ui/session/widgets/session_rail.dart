@@ -79,10 +79,10 @@ class _SessionRailState extends State<SessionRail>
         wait: oldWidget.showBall
             ? SessionMenuMotion.ballOut
             : SessionMenuMotion.panelOut,
-        // Only opening from the ball slides the rail onto the screen.
-        // A closing submenu reveals the rail in its original position.
+        // The rail moves only when switching to or from the ball.
+        // During submenu navigation only the panel moves.
         enter: oldWidget.showBall ? SessionMenuMotion.railIn : Duration.zero,
-        exit: SessionMenuMotion.railOut,
+        exit: widget.showBall ? SessionMenuMotion.railOut : Duration.zero,
       );
     }
     if (widget.showBall != oldWidget.showBall) {

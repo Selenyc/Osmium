@@ -1084,6 +1084,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             ),
             TouchSchemePickerOverlay(
               visible: _touchSchemePickerOpen,
+              otherPanelOpen: _panelOpen || _portMappingOpen || _touchEditorOpen,
               presets: _touchPresets,
               activeId: _touchActiveId,
               enabled: _touchEnabled,
