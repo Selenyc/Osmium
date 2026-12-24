@@ -44,11 +44,13 @@ abstract final class SessionMenuMotion {
     motion.animateTo(
       1,
       duration: total,
-      curve: Interval(
-        delay.inMicroseconds / total.inMicroseconds,
-        1,
-        curve: Curves.easeOutCubic,
-      ),
+      curve: enter == Duration.zero
+          ? const Threshold(1)
+          : Interval(
+              delay.inMicroseconds / total.inMicroseconds,
+              1,
+              curve: Curves.easeOutCubic,
+            ),
     );
   }
 }

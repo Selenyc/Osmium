@@ -607,53 +607,85 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'the dock leaves before Controls enters and slides back on return',
-    (tester) async {
-      await _showSession(tester, const Size(1024, 768));
-      final rail = find.byKey(SessionRail.railKey);
-      final sheet = find.byType(ControlPanelSheet);
+  testWidgets('the dock leaves before Controls enters and returns in place', (
+    tester,
+  ) async {
+    await _showSession(tester, const Size(1024, 768));
+    final rail = find.byKey(SessionRail.railKey);
+    final sheet = find.byType(ControlPanelSheet);
+    final surface = find.descendant(
+      of: sheet,
+      matching: find.byType(SessionPanelShell),
+    );
+    await tester.tap(_open);
+    await tester.pumpAndSettle();
+    final rest = tester.getRect(rail);
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    final leaving = tester.getRect(rail);
+    expect(leaving.left, greaterThan(rest.left));
+    expect(leaving.left, lessThan(1024));
+    expect(find.byIcon(Icons.tune_rounded).hitTestable(), findsNothing);
+    expect(surface, findsNothing);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(rail, findsNothing);
+    expect(surface, findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(80, 96));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    expect(surface, findsOneWidget);
+    expect(rail, findsNothing);
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(surface, findsNothing);
+    expect(tester.getRect(rail), rest);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(rail), rest);
+    await tester.tapAt(const Offset(80, 96));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(tester.getRect(rail).left, greaterThan(rest.left));
+    expect(_open, findsNothing);
+    await tester.pumpAndSettle();
+    expect(_open, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final size in [const Size(1024, 768), const Size(768, 1024)]) {
+    testWidgets('only the initial dock opening slides at $size', (
+      tester,
+    ) async {
+      await _showSession(tester, size);
       final surface = find.descendant(
-        of: sheet,
+        of: find.byType(ControlPanelSheet),
         matching: find.byType(SessionPanelShell),
       );
       await tester.tap(_open);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 135));
+      final arriving = tester.getRect(_dock);
       await tester.pumpAndSettle();
-      final rest = tester.getRect(rail);
+      final rest = tester.getRect(_dock);
+      expect(arriving, isNot(rest));
       await tester.tap(find.byIcon(Icons.tune_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 70));
-      final leaving = tester.getRect(rail);
-      expect(leaving.left, greaterThan(rest.left));
-      expect(leaving.left, lessThan(1024));
-      expect(find.byIcon(Icons.tune_rounded).hitTestable(), findsNothing);
-      expect(surface, findsNothing);
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(rail, findsNothing);
-      expect(surface, findsOneWidget);
       await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(80, 96));
+      await tester.tapAt(const Offset(24, 28));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 64));
-      expect(surface, findsOneWidget);
-      expect(rail, findsNothing);
-      await tester.pump(const Duration(milliseconds: 140));
-      expect(surface, findsNothing);
-      expect(tester.getRect(rail).left, greaterThan(rest.left));
-      await tester.pumpAndSettle();
-      expect(tester.getRect(rail), rest);
-      await tester.tapAt(const Offset(80, 96));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 70));
-      expect(tester.getRect(rail).left, greaterThan(rest.left));
-      expect(_open, findsNothing);
-      await tester.pumpAndSettle();
-      expect(_open, findsOneWidget);
+      for (var ms = 8; ms <= 360; ms += 8) {
+        await tester.pump(const Duration(milliseconds: 8));
+        if (ms < 150) {
+          expect(surface, findsOneWidget);
+          expect(_dock, findsNothing);
+        } else {
+          expect(surface, findsNothing);
+          expect(tester.getRect(_dock), rest, reason: 'return at $ms ms');
+        }
+      }
+      expect(find.byIcon(Icons.tune_rounded).hitTestable(), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+    });
 
-  for (final size in [const Size(1024, 768), const Size(768, 1024)]) {
     testWidgets('a rapid second dismissal never flashes the dock at $size', (
       tester,
     ) async {

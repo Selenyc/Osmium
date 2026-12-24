@@ -79,7 +79,9 @@ class _SessionRailState extends State<SessionRail>
         wait: oldWidget.showBall
             ? SessionMenuMotion.ballOut
             : SessionMenuMotion.panelOut,
-        enter: SessionMenuMotion.railIn,
+        // Only opening from the ball slides the rail onto the screen.
+        // A closing submenu reveals the rail in its original position.
+        enter: oldWidget.showBall ? SessionMenuMotion.railIn : Duration.zero,
         exit: SessionMenuMotion.railOut,
       );
     }
