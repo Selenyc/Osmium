@@ -355,7 +355,7 @@ class OsmiumColors {
 
   // Session dark HUD tokens matching reference screenshots 5, 6, 7, 8.
   static const Color sessionGlassFill = Color(0xCC181B22);
-  static const Color sessionGlassRailFill = Color(0xFF000000);
+  static const Color sessionGlassRailFill = Color(0xB3101824);
   static const Color sessionGlassPanelFill = Color(0xE61F222A);
   static const Color sessionCardFill = Color(0xFF474C57);
   static const Color sessionCardInactiveTab = Color(0xFF2B2E36);

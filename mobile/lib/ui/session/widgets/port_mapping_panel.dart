@@ -205,7 +205,7 @@ class _PortMappingPanelState extends State<PortMappingPanel>
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onClose,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.36 * eased),
+                  color: Colors.black.withValues(alpha: 0.12 * eased),
                 ),
               ),
               Positioned(

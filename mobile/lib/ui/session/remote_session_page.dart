@@ -1030,7 +1030,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               controller: _session,
               signals: _signals,
               settings: settings,
-              initialRailFolded: widget.request.extendedDisplay,
               panelOpen: _panelOpen,
               portMappingOpen: _portMappingOpen,
               onOpenPortMapping: _openPortMapping,

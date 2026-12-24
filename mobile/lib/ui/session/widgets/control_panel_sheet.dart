@@ -287,7 +287,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onClose,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.34 * eased),
+                  color: Colors.black.withValues(alpha: 0.12 * eased),
                 ),
               ),
               Positioned(

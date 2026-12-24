@@ -42,7 +42,7 @@ class SessionView extends StatefulWidget {
     required this.controller,
     required this.signals,
     required this.settings,
-    this.initialRailFolded,
+    this.initialRailFolded = true,
     required this.panelOpen,
     required this.keyboardMode,
     required this.onOpenPanel,
@@ -81,7 +81,7 @@ class SessionView extends StatefulWidget {
   final RemoteSessionController controller;
   final SessionSignals signals;
   final OsmiumSettings settings;
-  final bool? initialRailFolded;
+  final bool initialRailFolded;
   final bool panelOpen;
   final KeyboardOverlayMode keyboardMode;
   final VoidCallback onOpenPanel;
@@ -132,15 +132,13 @@ class SessionView extends StatefulWidget {
 
 class _SessionViewState extends State<SessionView>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static bool _savedRailFolded = false;
-
   late final AnimationController _videoReveal;
   final _keyboardCover = ValueNotifier<KeyboardCover>((
     height: 0,
     floating: null,
   ));
   final GlobalKey _precisionDockBoundsKey = GlobalKey();
-  late bool _railFolded = widget.initialRailFolded ?? _savedRailFolded;
+  late bool _railFolded = widget.initialRailFolded;
   int _phoneImeRequest = 0;
 
   // The last host focus the IME came up for, and whether the IME is up only
@@ -154,7 +152,8 @@ class _SessionViewState extends State<SessionView>
   bool _appFocused = false;
   bool _localTextFocused = false;
 
-  KeyboardOverlayMode get _automaticKeyboardMode => KeyboardOverlayMode.systemIme;
+  KeyboardOverlayMode get _automaticKeyboardMode =>
+      KeyboardOverlayMode.systemIme;
   bool get _physicalKeyboardActive =>
       _currentRoute &&
       _appFocused &&
@@ -215,7 +214,8 @@ class _SessionViewState extends State<SessionView>
 
   void _onKeyboardFocusChanged() {
     final focusContext = FocusManager.instance.primaryFocus?.context;
-    _localTextFocused = focusContext != null &&
+    _localTextFocused =
+        focusContext != null &&
         focusContext.mounted &&
         (focusContext.widget is EditableText ||
             focusContext.findAncestorWidgetOfExactType<EditableText>() != null);
@@ -261,7 +261,6 @@ class _SessionViewState extends State<SessionView>
     final startedEditing = widget.touchEditing && !oldWidget.touchEditing;
     if (_railFolded && (panelOpened || startedEditing)) {
       _railFolded = false;
-      if (widget.initialRailFolded == null) _savedRailFolded = false;
     }
   }
 
@@ -297,10 +296,7 @@ class _SessionViewState extends State<SessionView>
     if (folded && widget.touchEditorOpen) widget.onCloseTouchEditor?.call();
     if (folded && widget.portMappingOpen) widget.onClosePortMapping?.call();
     if (_railFolded == folded) return;
-    setState(() {
-      _railFolded = folded;
-      if (widget.initialRailFolded == null) _savedRailFolded = folded;
-    });
+    setState(() => _railFolded = folded);
   }
 
   RailDisplayTargets? get _railDisplayTargets {
@@ -343,20 +339,31 @@ class _SessionViewState extends State<SessionView>
       ]),
       builder: (context, _) {
         final targets = _railDisplayTargets;
-        return SessionRail(
-          visible: visible,
-          folded: _railFolded,
-          onFoldChanged: _setRailFolded,
-          actions: actions,
-          displayTargets: targets,
-          onSwitchDisplay: (index, entrySide) {
-            if (mounted &&
-                _appFocused &&
-                targets != null &&
-                targets == _railDisplayTargets) {
-              widget.controller.switchDisplay(index, entrySide: entrySide);
-            }
+        return ValueListenableBuilder<KeyboardCover>(
+          valueListenable: _keyboardCover,
+          builder: (context, cover, child) {
+            final ime = MediaQuery.viewInsetsOf(context).bottom;
+            final docked = cover.floating == null ? cover.height : 0.0;
+            return Positioned.fill(
+              bottom: math.max(ime, docked),
+              child: child!,
+            );
           },
+          child: SessionRail(
+            visible: visible,
+            folded: _railFolded,
+            onFoldChanged: _setRailFolded,
+            actions: actions,
+            displayTargets: targets,
+            onSwitchDisplay: (index, entrySide) {
+              if (mounted &&
+                  _appFocused &&
+                  targets != null &&
+                  targets == _railDisplayTargets) {
+                widget.controller.switchDisplay(index, entrySide: entrySide);
+              }
+            },
+          ),
         );
       },
     );
@@ -451,20 +458,18 @@ class _SessionViewState extends State<SessionView>
         !widget.touchSchemePickerOpen;
     final railVisible = phase == SessionPhase.streaming;
     final railExpanded = railVisible && !_railFolded;
-    final foldedInset = railVisible && _railFolded
-        ? SessionRail.foldedExtent
-        : 0.0;
+
     final railRightInset = railExpanded && isLandscape
         ? SessionRail.landscapeWidth
         : 0.0;
     final railBottomInset = railExpanded && !isLandscape
         ? SessionRail.portraitHeight
         : 0.0;
-    final railExtent = railExpanded
-        ? (isLandscape
-              ? SessionRail.landscapeWidth + pad.right
-              : SessionRail.portraitHeight + pad.bottom)
-        : 0.0;
+    // A closing sheet must not jump across the menu gap mid-animation.
+    final panelInset = isLandscape
+        ? SessionRail.landscapeWidth + pad.right
+        : SessionRail.portraitHeight + pad.bottom;
+    final railExtent = railExpanded ? panelInset : 0.0;
 
     // The session glass is always dark; Miuix switches, sliders and glass
     // rows must draw for it whatever the app theme is.
@@ -475,76 +480,69 @@ class _SessionViewState extends State<SessionView>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // The video and its gesture surface share the area beside the dock.
+          // Keep video, gestures and touch keys on the same full viewport.
           Positioned.fill(
-            right: isLandscape ? railExtent : 0,
-            bottom: isLandscape ? 0 : railExtent,
-            child: MediaQuery.removePadding(
-              context: context,
-              removeRight: railRightInset > 0,
-              removeBottom: railBottomInset > 0,
-              child: ClipRect(
-                child: TouchControlLayer(
-                  controller: widget.controller,
-                  signals: widget.signals,
-                  videoReveal: _videoReveal,
-                  controlMode: settings.controlMode,
-                  displayMode: settings.displayMode,
-                  devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-                  sensitivity: settings.cursorSensitivity,
-                  precisionMouseAccelerationEnabled:
-                      settings.precisionMouseAccelerationEnabled,
-                  cursorScale: settings.cursorScale,
-                  magnifierEnabled: settings.precisionMagnifierEnabled,
-                  showPrecisionDock:
-                      settings.precisionDockEnabled &&
-                      sessionInputEnabled &&
-                      !widget.touchEditorOpen &&
-                      !phoneIme,
-                  onClosePrecisionDock: () => widget.onSettingsChanged(
-                    settings.copyWith(precisionDockEnabled: false),
-                  ),
-                  precisionDockBoundsKey: _precisionDockBoundsKey,
-                  pinchZoomEnabled: settings.pinchZoomEnabled,
-                  touchRipples: settings.touchRipples,
-                  enableHaptics: settings.enableHaptics,
-                  onUserInteraction: () {},
-                  keyboardCover: _keyboardCover,
-                  gesturesEnabled:
-                      phase == SessionPhase.streaming &&
-                      _currentRoute &&
-                      !widget.touchEditing,
-                  inputOverlayBuilder: phoneIme || viewOnlyLocked
-                      ? null
-                      : (input, placeCursor, moveCursor) => TouchKeyOverlay(
-                          key: ValueKey(settings.controlMode),
-                          controller: widget.controller,
-                          input: input,
-                          placeCursor: placeCursor,
-                          moveCursor: moveCursor,
-                          buttons: widget.touchButtons,
-                          enabled: widget.touchEnabled,
-                          inputEnabled:
-                              sessionInputEnabled &&
-                              widget.keyboardMode == KeyboardOverlayMode.none,
-                          gameMode: widget.touchGameMode,
-                          lookSpeed: settings.gameLookSpeed,
-                          lookSensitivity: settings.gameLookSensitivity,
-                          enableHaptics: settings.enableHaptics,
-                          editing: !isExtendedDisplay && widget.touchEditing,
-                          onButtonsChanged: widget.onTouchButtonsChanged,
-                          onEditButton: (button) =>
-                              widget.onSelectTouchButton(button.id),
-                          selectedButtonId: widget.touchEditing
-                              ? widget.selectedTouchButtonId
-                              : null,
-                          editorOpen:
-                              !isExtendedDisplay && widget.touchEditorOpen,
-                          onCloseEditor: widget.onCloseTouchEditor,
-                          tapAsTouch: widget.touchTapMode,
-                          onTapModeChanged: widget.onTapModeChanged,
-                        ),
+            child: ClipRect(
+              child: TouchControlLayer(
+                controller: widget.controller,
+                signals: widget.signals,
+                videoReveal: _videoReveal,
+                controlMode: settings.controlMode,
+                displayMode: settings.displayMode,
+                devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+                sensitivity: settings.cursorSensitivity,
+                precisionMouseAccelerationEnabled:
+                    settings.precisionMouseAccelerationEnabled,
+                cursorScale: settings.cursorScale,
+                magnifierEnabled: settings.precisionMagnifierEnabled,
+                showPrecisionDock:
+                    settings.precisionDockEnabled &&
+                    sessionInputEnabled &&
+                    !widget.touchEditorOpen &&
+                    !phoneIme,
+                onClosePrecisionDock: () => widget.onSettingsChanged(
+                  settings.copyWith(precisionDockEnabled: false),
                 ),
+                precisionDockBoundsKey: _precisionDockBoundsKey,
+                pinchZoomEnabled: settings.pinchZoomEnabled,
+                touchRipples: settings.touchRipples,
+                enableHaptics: settings.enableHaptics,
+                onUserInteraction: () {},
+                keyboardCover: _keyboardCover,
+                gesturesEnabled:
+                    phase == SessionPhase.streaming &&
+                    _currentRoute &&
+                    !widget.touchEditing,
+                inputOverlayBuilder: phoneIme || viewOnlyLocked
+                    ? null
+                    : (input, placeCursor, moveCursor) => TouchKeyOverlay(
+                        key: ValueKey(settings.controlMode),
+                        controller: widget.controller,
+                        input: input,
+                        placeCursor: placeCursor,
+                        moveCursor: moveCursor,
+                        buttons: widget.touchButtons,
+                        enabled: widget.touchEnabled,
+                        inputEnabled:
+                            sessionInputEnabled &&
+                            widget.keyboardMode == KeyboardOverlayMode.none,
+                        gameMode: widget.touchGameMode,
+                        lookSpeed: settings.gameLookSpeed,
+                        lookSensitivity: settings.gameLookSensitivity,
+                        enableHaptics: settings.enableHaptics,
+                        editing: !isExtendedDisplay && widget.touchEditing,
+                        onButtonsChanged: widget.onTouchButtonsChanged,
+                        onEditButton: (button) =>
+                            widget.onSelectTouchButton(button.id),
+                        selectedButtonId: widget.touchEditing
+                            ? widget.selectedTouchButtonId
+                            : null,
+                        editorOpen:
+                            !isExtendedDisplay && widget.touchEditorOpen,
+                        onCloseEditor: widget.onCloseTouchEditor,
+                        tapAsTouch: widget.touchTapMode,
+                        onTapModeChanged: widget.onTapModeChanged,
+                      ),
               ),
             ),
           ),
@@ -600,14 +598,14 @@ class _SessionViewState extends State<SessionView>
               ),
             ),
 
-          // Docked dark charcoal control panel flush beside the primary rail
+          // Only secondary controls make room for the menu.
           if (!phoneIme)
             RepaintBoundary(
               child: ControlPanelSheet(
                 controller: widget.controller,
                 signals: widget.signals,
                 settings: settings,
-                railInset: railExtent,
+                railInset: panelInset,
                 visible: widget.panelOpen,
                 touchEnabled: widget.touchEnabled,
                 activeTouchPresetName: widget.activeTouchPresetName,
@@ -640,7 +638,21 @@ class _SessionViewState extends State<SessionView>
               ),
             ),
 
-          // Docked solid black primary action rail (Images 5, 7, 8)
+          // The keyboard also keeps a fixed coordinate system. The rail sits
+          // above a docked keyboard, so opening it cannot move the picture.
+          Positioned.fill(
+            child: VirtualKeyboardOverlay(
+              mode: keyboardMode,
+              opacity: settings.keyboardOpacity,
+              controller: widget.controller,
+              onModeChanged: _setKeyboardMode,
+              phoneImeRequest: _phoneImeRequest,
+              bottomGap: pad.bottom,
+              cover: _keyboardCover,
+            ),
+          ),
+
+          // Paint the menu on top of the session without resizing it.
           _buildRail(
             visible: railVisible,
             actions: isExtendedDisplay
@@ -714,9 +726,9 @@ class _SessionViewState extends State<SessionView>
                           icon: Icons.gamepad_outlined,
                           label:
                               Localizations.localeOf(context).languageCode ==
-                                      'zh'
-                                  ? '操控方案'
-                                  : 'Schemes',
+                                  'zh'
+                              ? '操控方案'
+                              : 'Schemes',
                           active:
                               widget.touchSchemePickerOpen ||
                               widget.touchEnabled,
@@ -748,25 +760,6 @@ class _SessionViewState extends State<SessionView>
                         ),
                     ],
                   ],
-          ),
-
-          // Keyboard overlay (sticky modifiers + system IME / full PC keyboard)
-          Positioned.fill(
-            right: isLandscape ? railRightInset + foldedInset : 0,
-            bottom: isLandscape ? 0 : railBottomInset + foldedInset,
-            child: VirtualKeyboardOverlay(
-              mode: keyboardMode,
-              opacity: settings.keyboardOpacity,
-              controller: widget.controller,
-              onModeChanged: _setKeyboardMode,
-              phoneImeRequest: _phoneImeRequest,
-              bottomGap: isLandscape
-                  ? pad.bottom
-                  : railExpanded
-                  ? 0
-                  : pad.bottom + foldedInset,
-              cover: _keyboardCover,
-            ),
           ),
 
           // Staged connection transition & error recovery overlay
@@ -959,7 +952,10 @@ class _DraggableOsdState extends State<_DraggableOsd> {
                       onPanCancel: widget.positionLocked
                           ? null
                           : () => _savePosition(item),
-                      child: KeyedSubtree(key: _capsuleKeys[item], child: child),
+                      child: KeyedSubtree(
+                        key: _capsuleKeys[item],
+                        child: child,
+                      ),
                     ),
                   ),
                 );
@@ -1032,7 +1028,8 @@ class _OsdDockHitBox extends RenderProxyBox {
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     if (!size.contains(position)) return false;
     final dock = dockKey.currentContext?.findRenderObject();
-    if (dock is RenderBox && dock.hasSize &&
+    if (dock is RenderBox &&
+        dock.hasSize &&
         dock.size.contains(dock.globalToLocal(localToGlobal(position)))) {
       // Only an OSD drag competes with the mouse dock's tap in the overlap.
       if (onPointerDown != null) result.add(BoxHitTestEntry(this, position));
@@ -1048,19 +1045,33 @@ class _OsdDockHitBox extends RenderProxyBox {
 }
 
 enum _OsdChild { performance, network }
+
 enum _OsdSide { right, left, below, above }
 
 class _OsdLayout extends MultiChildLayoutDelegate {
-  _OsdLayout(this.alignment, this.networkAlignment, this.covered, this.networkSize);
+  _OsdLayout(
+    this.alignment,
+    this.networkAlignment,
+    this.covered,
+    this.networkSize,
+  );
   final Alignment alignment;
   final Alignment? networkAlignment;
   final double covered;
   final Size networkSize;
 
-  Offset _anchor(Size size, Size childSize, double visibleHeight, Alignment anchor) {
+  Offset _anchor(
+    Size size,
+    Size childSize,
+    double visibleHeight,
+    Alignment anchor,
+  ) {
     final freeW = math.max(0.0, size.width - childSize.width);
     final freeH = math.max(0.0, size.height - childSize.height);
-    final top = math.min((anchor.y + 1) / 2 * freeH, visibleHeight - childSize.height);
+    final top = math.min(
+      (anchor.y + 1) / 2 * freeH,
+      visibleHeight - childSize.height,
+    );
     return Offset((anchor.x + 1) / 2 * freeW, math.max(0.0, top));
   }
 
@@ -1069,7 +1080,10 @@ class _OsdLayout extends MultiChildLayoutDelegate {
     final visibleHeight = math.max(0.0, size.height - covered);
     Rect? performance;
     if (hasChild(_OsdChild.performance)) {
-      final dimensions = layoutChild(_OsdChild.performance, BoxConstraints.loose(size));
+      final dimensions = layoutChild(
+        _OsdChild.performance,
+        BoxConstraints.loose(size),
+      );
       final offset = _anchor(size, dimensions, visibleHeight, alignment);
       positionChild(_OsdChild.performance, offset);
       if (!dimensions.isEmpty) performance = offset & dimensions;
@@ -1095,26 +1109,49 @@ class _OsdLayout extends MultiChildLayoutDelegate {
 
     const gap = 8.0;
     final slots = <(_OsdSide, Size)>[
-      (_OsdSide.right, Size(math.max(0.0, size.width - performance.right - gap), visibleHeight)),
-      (_OsdSide.left, Size(math.max(0.0, performance.left - gap), visibleHeight)),
-      (_OsdSide.below, Size(size.width, math.max(0.0, visibleHeight - performance.bottom - gap))),
+      (
+        _OsdSide.right,
+        Size(
+          math.max(0.0, size.width - performance.right - gap),
+          visibleHeight,
+        ),
+      ),
+      (
+        _OsdSide.left,
+        Size(math.max(0.0, performance.left - gap), visibleHeight),
+      ),
+      (
+        _OsdSide.below,
+        Size(
+          size.width,
+          math.max(0.0, visibleHeight - performance.bottom - gap),
+        ),
+      ),
       (_OsdSide.above, Size(size.width, math.max(0.0, performance.top - gap))),
     ];
     var bestSlot = slots.first;
     var bestFit = -1.0;
     for (final slot in slots) {
-      final fit = math.min(slot.$2.width / networkSize.width, slot.$2.height / networkSize.height);
+      final fit = math.min(
+        slot.$2.width / networkSize.width,
+        slot.$2.height / networkSize.height,
+      );
       if (fit > bestFit) {
         bestSlot = slot;
         bestFit = fit;
       }
       if (fit >= 1) break;
     }
-    final chart = layoutChild(_OsdChild.network, BoxConstraints.loose(bestSlot.$2));
+    final chart = layoutChild(
+      _OsdChild.network,
+      BoxConstraints.loose(bestSlot.$2),
+    );
     final alignedX = performance.left
-        .clamp(0.0, math.max(0.0, size.width - chart.width)).toDouble();
+        .clamp(0.0, math.max(0.0, size.width - chart.width))
+        .toDouble();
     final alignedY = performance.top
-        .clamp(0.0, math.max(0.0, visibleHeight - chart.height)).toDouble();
+        .clamp(0.0, math.max(0.0, visibleHeight - chart.height))
+        .toDouble();
     final chartOffset = switch (bestSlot.$1) {
       _OsdSide.right => Offset(performance.right + gap, alignedY),
       _OsdSide.left => Offset(performance.left - gap - chart.width, alignedY),
@@ -1126,8 +1163,10 @@ class _OsdLayout extends MultiChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_OsdLayout oldDelegate) =>
-      oldDelegate.alignment != alignment || oldDelegate.covered != covered ||
-      oldDelegate.networkAlignment != networkAlignment || oldDelegate.networkSize != networkSize;
+      oldDelegate.alignment != alignment ||
+      oldDelegate.covered != covered ||
+      oldDelegate.networkAlignment != networkAlignment ||
+      oldDelegate.networkSize != networkSize;
 }
 
 class _OsdHost extends StatelessWidget {
@@ -1309,8 +1348,15 @@ class _ToastHost extends StatelessWidget {
               child: IconButton(
                 onPressed: signals.dismissWeakNetwork,
                 tooltip: context.l10n.actionClose,
-                constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-                icon: const Icon(Icons.close_rounded, color: warningColor, size: 19),
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
+                ),
+                icon: const Icon(
+                  Icons.close_rounded,
+                  color: warningColor,
+                  size: 19,
+                ),
               ),
             ),
           ),

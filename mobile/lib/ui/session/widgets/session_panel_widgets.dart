@@ -43,8 +43,7 @@ class SessionDarkTheme extends StatelessWidget {
   }
 }
 
-/// Dark translucent charcoal surface of a session panel docked flush against
-/// the solid black rail (Images 7 & 8).
+/// Translucent session panel next to the floating controls.
 class SessionPanelShell extends StatelessWidget {
   const SessionPanelShell({
     super.key,
@@ -67,9 +66,9 @@ class SessionPanelShell extends StatelessWidget {
       return ClipRect(
         key: surfaceKey,
         child: BackdropFilter(
-          filter: OsmiumGlass.filter(24, saturation: 1.15),
+          filter: OsmiumGlass.filter(12, saturation: 1.10),
           child: ColoredBox(
-            color: OsmiumColors.sessionGlassPanelFill,
+            color: OsmiumColors.sessionGlassPanelFill.withValues(alpha: 0.76),
             child: child,
           ),
         ),

@@ -1090,7 +1090,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get desktop => '显示桌面';
 
   @override
-  String get taskView => '展示所有窗口';
+  String get taskView => '任务视图';
 
   @override
   String get dragging => '拖拽中';
