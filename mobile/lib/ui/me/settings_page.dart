@@ -567,7 +567,7 @@ class VideoSettingsPage extends ConsumerWidget {
                               subtitle: zh
                                   ? '连接同账号电脑时匹配 iPad 横屏分辨率。电脑实体屏会暂时黑屏，退出后恢复。低电量模式最高 60 Hz。'
                                   : 'Match the iPad in landscape on same-account PCs. Physical monitors go dark until you exit. Low Power Mode caps this at 60 Hz.',
-                              options: const [120, 60, 0],
+                              options: const [0, 60, 120],
                               value: s.ipadSuperScreenHz,
                               labelFor: (hz) => hz == 0
                                   ? (zh ? '关闭' : 'Off')

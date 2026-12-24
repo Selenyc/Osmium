@@ -98,7 +98,7 @@ class OsmiumSettings {
     this.autoShowIme = false,
     this.altCapsLockAsAltTab = false,
     this.enableHaptics = true,
-    this.ipadSuperScreenHz = 120,
+    this.ipadSuperScreenHz = 0,
     this.desiredWidth = 1920,
     this.desiredHeight = 1080,
     this.desiredFps = 60,
@@ -445,7 +445,7 @@ class OsmiumSettings {
     'autoShowIme': autoShowIme,
     'altCapsLockAsAltTab': altCapsLockAsAltTab,
     'enableHaptics': enableHaptics,
-    'ipadSuperScreenHz': ipadSuperScreenHz,
+    'ipadAutoSuperScreenHz': ipadSuperScreenHz,
     'desiredWidth': desiredWidth,
     'desiredHeight': desiredHeight,
     'desiredFps': desiredFps,
@@ -604,8 +604,10 @@ class OsmiumSettings {
       autoShowIme: json['autoShowIme'] == true,
       altCapsLockAsAltTab: json['altCapsLockAsAltTab'] == true,
       enableHaptics: json['enableHaptics'] != false,
-      ipadSuperScreenHz: switch (json['ipadSuperScreenHz']) {
-        null || 120 => 120,
+      // Older builds persisted 120 even when the user never opted in.
+      // A new preference also prevents legacy host profiles from enabling it.
+      ipadSuperScreenHz: switch (json['ipadAutoSuperScreenHz']) {
+        120 => 120,
         60 => 60,
         _ => 0,
       },

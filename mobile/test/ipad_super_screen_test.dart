@@ -181,16 +181,44 @@ void main() {
     }
   });
 
+  test('new and upgraded installs start with regular streaming', () {
+    const defaults = OsmiumSettings();
+    for (final settings in [
+      defaults,
+      OsmiumSettings.fromJson({}),
+      for (final old in [0, 60, 120, 999])
+        OsmiumSettings.fromJson({'ipadSuperScreenHz': old}),
+      RemoteSessionProfile(
+        settings: {'ipadSuperScreenHz': 120},
+      ).apply(defaults),
+      OsmiumSettings.fromJson({'ipadAutoSuperScreenHz': 999}),
+    ]) {
+      expect(settings.ipadSuperScreenHz, 0);
+      expect(start(limit: settings.ipadSuperScreenHz), isNull);
+    }
+  });
+
+  test('only a new explicit choice enables automatic switching', () {
+    for (final cap in [60, 120]) {
+      final saved = OsmiumSettings.fromJson({
+        'ipadSuperScreenHz': 0,
+        'ipadAutoSuperScreenHz': cap,
+      });
+      final next = RemoteSessionProfile(
+        settings: {'ipadSuperScreenHz': 120},
+      ).apply(saved);
+      expect(take(start(limit: next.ipadSuperScreenHz))?.refreshRate, cap);
+      final disabled = next.copyWith(ipadSuperScreenHz: 0);
+      final restored = OsmiumSettings.fromJson(disabled.toJson());
+      expect(start(limit: restored.ipadSuperScreenHz), isNull);
+    }
+  });
+
   test(
     'persist only the iPad option and preserve regular streaming choices',
     () {
       const settings = OsmiumSettings(desiredWidth: 2560, desiredFps: 90);
-      expect(settings.ipadSuperScreenHz, 120);
-      expect(OsmiumSettings.fromJson({}).ipadSuperScreenHz, 120);
-      expect(
-        OsmiumSettings.fromJson({'ipadSuperScreenHz': 999}).ipadSuperScreenHz,
-        0,
-      );
+      expect(settings.toJson(), isNot(contains('ipadSuperScreenHz')));
       for (final cap in [0, 60, 120]) {
         final updated = settings.copyWith(ipadSuperScreenHz: cap);
         final saved = OsmiumSettings.fromJson(updated.toJson());
@@ -199,7 +227,7 @@ void main() {
         expect(saved.desiredFps, 90);
         expect(
           RemoteSessionProfile.diff(settings, updated),
-          cap == 120 ? isEmpty : {'ipadSuperScreenHz': cap},
+          cap == 0 ? isEmpty : {'ipadAutoSuperScreenHz': cap},
         );
       }
     },
