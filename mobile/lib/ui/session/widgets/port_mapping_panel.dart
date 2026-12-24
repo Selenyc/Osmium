@@ -10,6 +10,7 @@ import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/session/port_mapping_client.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/storage/port_mapping_store.dart';
+import 'package:osmium_mobile/ui/session/widgets/session_menu_motion.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
@@ -59,12 +60,7 @@ class _PortMappingPanelState extends State<PortMappingPanel>
   @override
   void initState() {
     super.initState();
-    _slide = AnimationController(
-      vsync: this,
-      duration: OsmiumMotion.pagePush,
-      reverseDuration: OsmiumMotion.pagePop,
-      value: widget.visible ? 1 : 0,
-    );
+    _slide = AnimationController(vsync: this, value: widget.visible ? 1 : 0);
     _load();
   }
 
@@ -76,14 +72,8 @@ class _PortMappingPanelState extends State<PortMappingPanel>
     if (widget.visible) {
       // Someone may have touched the rules while the page was closed.
       _load();
-      if (OsmiumMotion.reduced(context)) {
-        _slide.value = 1;
-      } else {
-        _slide.forward();
-      }
-    } else {
-      _slide.value = 0;
     }
+    SessionMenuMotion.change(context, _slide, widget.visible);
   }
 
   @override
@@ -185,13 +175,9 @@ class _PortMappingPanelState extends State<PortMappingPanel>
       builder: (context, child) {
         final t = _slide.value.clamp(0.0, 1.0);
         if (t <= 0) return const SizedBox.shrink();
-        final curve = _slide.status == AnimationStatus.reverse
-            ? OsmiumMotion.exitCurve
-            : OsmiumMotion.pushCurve;
-        final eased = curve.transform(t).clamp(0.0, 1.0);
-        final travel = (1 - eased) * extent;
+        final travel = (1 - t) * extent;
         return IgnorePointer(
-          ignoring: t < 0.02,
+          ignoring: !widget.visible || t < 0.02,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -200,7 +186,7 @@ class _PortMappingPanelState extends State<PortMappingPanel>
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onClose,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.12 * eased),
+                  color: Colors.black.withValues(alpha: 0.12 * t),
                 ),
               ),
               Positioned(

@@ -12,6 +12,7 @@ import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/services/storage/touch_layout_store.dart';
+import 'package:osmium_mobile/ui/session/widgets/session_menu_motion.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/ui/shared/osmium_text_field.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
@@ -120,15 +121,15 @@ class _TouchSchemePickerOverlayState extends State<TouchSchemePickerOverlay>
         _query = '';
         _searchCtrl.clear();
         _pickInitialTab();
-        if (OsmiumMotion.reduced(context)) {
-          _fade.value = 1;
-        } else {
-          _fade.forward();
-        }
       } else {
         _searchFocus.unfocus();
-        _fade.value = 0;
       }
+      SessionMenuMotion.change(
+        context,
+        _fade,
+        widget.visible,
+        enter: SessionMenuMotion.pickerIn,
+      );
     }
   }
 
@@ -402,12 +403,18 @@ class _TouchSchemePickerOverlayState extends State<TouchSchemePickerOverlay>
       animation: _fade,
       builder: (context, child) {
         final t = _fade.value.clamp(0.0, 1.0);
-        if (!widget.visible) return const SizedBox.shrink();
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onTap: widget.onClose,
-          child: Opacity(opacity: t, child: child),
+        if (t == 0 && !widget.visible) return const SizedBox.shrink();
+        return IgnorePointer(
+          ignoring: !widget.visible,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: widget.onClose,
+            child: IgnorePointer(
+              ignoring: t == 0,
+              child: Opacity(opacity: t, child: child),
+            ),
+          ),
         );
       },
       child: Material(

@@ -12,6 +12,7 @@ import 'package:osmium_mobile/services/engine/platform_bridge.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/ui/session/widgets/control_panel_sheet.dart';
+import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_rail.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_view.dart';
@@ -226,6 +227,11 @@ void main() {
     await tester.tap(_open);
     await tester.pumpAndSettle();
     await tester.tap(_close);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.tapAt(tester.getCenter(keyboard));
+    expect(taps, 0);
+    expect(menuTaps, 1);
     await tester.pumpAndSettle();
     expect(tester.getCenter(_open), origin + delta);
     expect(taps, 0);
@@ -427,6 +433,118 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'the dock leaves before Controls enters and slides back on return',
+    (tester) async {
+      await _showSession(tester, const Size(1024, 768));
+      final rail = find.byKey(SessionRail.railKey);
+      final sheet = find.byType(ControlPanelSheet);
+      final surface = find.descendant(
+        of: sheet,
+        matching: find.byType(SessionPanelShell),
+      );
+      await tester.tap(_open);
+      await tester.pumpAndSettle();
+      final rest = tester.getRect(rail);
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      final leaving = tester.getRect(rail);
+      expect(leaving.left, greaterThan(rest.left));
+      expect(leaving.left, lessThan(1024));
+      expect(_close.hitTestable(), findsNothing);
+      expect(surface, findsNothing);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(rail, findsNothing);
+      expect(surface, findsOneWidget);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(80, 96));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 64));
+      expect(surface, findsOneWidget);
+      expect(rail, findsNothing);
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(surface, findsNothing);
+      expect(tester.getRect(rail).left, greaterThan(rest.left));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(rail), rest);
+      await tester.tapAt(const Offset(80, 96));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(tester.getRect(rail).left, greaterThan(rest.left));
+      expect(_open, findsNothing);
+      await tester.pumpAndSettle();
+      expect(_open, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final size in [const Size(1024, 768), const Size(768, 1024)]) {
+    testWidgets('a rapid second dismissal never flashes the dock at $size', (
+      tester,
+    ) async {
+      await _showSession(tester, size);
+      final rail = find.byKey(SessionRail.railKey);
+      final surface = find.descendant(
+        of: find.byType(ControlPanelSheet),
+        matching: find.byType(SessionPanelShell),
+      );
+      final video = find.byType(Texture);
+      final before = tester.getRect(video);
+      await tester.tap(_open);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pumpAndSettle();
+      expect(surface, findsOneWidget);
+      const outside = Offset(24, 28);
+      await tester.tapAt(outside);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 8));
+      await tester.tapAt(outside);
+      await tester.pump();
+      for (var frame = 0; frame < 40; frame++) {
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(rail, findsNothing);
+        if (surface.evaluate().isNotEmpty) expect(_open, findsNothing);
+        expect(tester.getRect(video), before);
+      }
+      expect(_open.hitTestable(), findsOneWidget);
+      expect(surface, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('reduced motion changes each layer immediately', (tester) async {
+    final platform = tester.binding.platformDispatcher;
+    platform.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(platform.clearAccessibilityFeaturesTestValue);
+    await _showSession(tester, const Size(1024, 768));
+    final rail = find.byKey(SessionRail.railKey);
+    final surface = find.descendant(
+      of: find.byType(ControlPanelSheet),
+      matching: find.byType(SessionPanelShell),
+    );
+    await tester.tap(_open);
+    await tester.pump();
+    expect(rail, findsOneWidget);
+    expect(_open, findsNothing);
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pump();
+    expect(surface, findsOneWidget);
+    expect(rail, findsNothing);
+    await tester.tapAt(const Offset(80, 90));
+    await tester.pump();
+    expect(surface, findsNothing);
+    expect(rail, findsOneWidget);
+    await tester.tapAt(const Offset(80, 90));
+    await tester.pump();
+    expect(rail, findsNothing);
+    expect(_open.hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('fast swipe uses the final pointer position and never opens', (
     tester,
   ) async {
@@ -450,10 +568,10 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.tap(_open);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 210));
       await tester.tap(_close.hitTestable().last);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 176));
     }
     await tester.pumpAndSettle();
     expect(_open, findsOneWidget);

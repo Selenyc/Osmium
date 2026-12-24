@@ -20,6 +20,7 @@ import 'package:osmium_mobile/services/permissions/file_permission_service.dart'
 import 'package:osmium_mobile/services/session/aux_channel.dart';
 import 'package:osmium_mobile/services/session/lock_pin.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
+import 'package:osmium_mobile/ui/session/widgets/session_menu_motion.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 import 'package:osmium_mobile/ui/session/widgets/super_screen_dialog.dart';
@@ -94,19 +95,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   @override
   void initState() {
     super.initState();
-    _slide =
-        AnimationController(
-          vsync: this,
-          duration: OsmiumMotion.pagePush,
-          reverseDuration: OsmiumMotion.pagePop,
-          value: widget.visible ? 1 : 0,
-        )..addStatusListener((status) {
-          if (status == AnimationStatus.dismissed &&
-              mounted &&
-              _dragExtent > 0) {
-            setState(() => _dragExtent = 0);
-          }
-        });
+    _slide = AnimationController(vsync: this, value: widget.visible ? 1 : 0)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && mounted && _dragExtent > 0) {
+          setState(() => _dragExtent = 0);
+        }
+      });
     _dragSpring = AnimationController.unbounded(vsync: this, value: 0)
       ..addListener(() {
         if (mounted) setState(() => _dragExtent = _dragSpring.value);
@@ -117,26 +111,15 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   void didUpdateWidget(covariant ControlPanelSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.visible == oldWidget.visible) return;
-    _confirm = null;
-    _volumeOpen = false;
-    if (!widget.visible) {
+    _dragSpring.stop();
+    if (widget.visible) {
+      _confirm = null;
+      _volumeOpen = false;
       _showMorePage = false;
       _showNetworkDetail = false;
-    }
-    if (widget.visible) {
-      _dragSpring.stop();
-      setState(() => _dragExtent = 0);
-      if (OsmiumMotion.reduced(context)) {
-        _slide.value = 1;
-      } else {
-        _slide.forward();
-      }
-    } else {
-      // Relinquish the whole hit area before the rail comes back.
-      _dragSpring.stop();
       _dragExtent = 0;
-      _slide.value = 0;
     }
+    SessionMenuMotion.change(context, _slide, widget.visible);
   }
 
   @override
@@ -271,15 +254,11 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       builder: (context, child) {
         final t = _slide.value.clamp(0.0, 1.0);
         if (t == 0 && _dragExtent <= 0) return const SizedBox.shrink();
-        final curve = _slide.status == AnimationStatus.reverse
-            ? OsmiumMotion.exitCurve
-            : OsmiumMotion.pushCurve;
-        final eased = curve.transform(t).clamp(0.0, 1.0);
-        final offset = (1 - eased) * extent;
+        final offset = (1 - t) * extent;
         final dx = isLandscape ? offset + _dragExtent : 0.0;
         final dy = isLandscape ? 0.0 : offset + _dragExtent;
         return IgnorePointer(
-          ignoring: t < 0.02 && _dragExtent <= 0,
+          ignoring: !widget.visible || (t < 0.02 && _dragExtent <= 0),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -287,7 +266,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onClose,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.12 * eased),
+                  color: Colors.black.withValues(alpha: 0.12 * t),
                 ),
               ),
               Positioned(

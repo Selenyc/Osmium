@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_menu_ball.dart';
+import 'package:osmium_mobile/ui/session/widgets/session_menu_motion.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_rail_swipe.dart';
 
 /// One button on the [SessionRail].
@@ -25,7 +26,7 @@ class SessionRailAction {
 
 /// The original edge dock overlays the video. Its backdrop handles taps before
 /// the remote input layer sees them, including taps inside the safe margins.
-class SessionRail extends StatelessWidget {
+class SessionRail extends StatefulWidget {
   static const double landscapeWidth = 76;
   static const double portraitHeight = 60;
 
@@ -50,9 +51,65 @@ class SessionRail extends StatelessWidget {
   final RailDisplaySwitch? onSwitchDisplay;
   final bool visible;
 
+  bool get showRail => visible && !folded;
+  bool get showBall => visible && folded;
+
+  @override
+  State<SessionRail> createState() => _SessionRailState();
+}
+
+class _SessionRailState extends State<SessionRail>
+    with TickerProviderStateMixin {
+  late final _rail = AnimationController(
+    vsync: this,
+    value: widget.showRail ? 1 : 0,
+  );
+  late final _ball = AnimationController(
+    vsync: this,
+    value: widget.showBall ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(covariant SessionRail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showRail != oldWidget.showRail) {
+      SessionMenuMotion.change(
+        context,
+        _rail,
+        widget.showRail,
+        wait: oldWidget.showBall
+            ? SessionMenuMotion.ballOut
+            : SessionMenuMotion.panelOut,
+        enter: SessionMenuMotion.railIn,
+        exit: SessionMenuMotion.railOut,
+      );
+    }
+    if (widget.showBall != oldWidget.showBall) {
+      SessionMenuMotion.change(
+        context,
+        _ball,
+        widget.showBall,
+        // A second outside tap can arrive before the dock starts returning.
+        // In that case the previous panel is still on its way out.
+        wait: _rail.value > 0
+            ? SessionMenuMotion.railOut
+            : SessionMenuMotion.panelOut,
+        enter: SessionMenuMotion.ballIn,
+        exit: SessionMenuMotion.ballOut,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _rail.dispose();
+    _ball.dispose();
+    super.dispose();
+  }
+
   void _setFolded(bool value) {
     OsmiumHaptics.selection();
-    onFoldChanged(value);
+    widget.onFoldChanged(value);
   }
 
   @override
@@ -60,69 +117,76 @@ class SessionRail extends StatelessWidget {
     final screen = MediaQuery.sizeOf(context);
     final landscape = screen.width > screen.height;
     final pad = MediaQuery.paddingOf(context);
-    final expanded = visible && !folded;
+    final expanded = widget.showRail;
     final extent = landscape
-        ? landscapeWidth + pad.right
-        : portraitHeight + pad.bottom;
+        ? SessionRail.landscapeWidth + pad.right
+        : SessionRail.portraitHeight + pad.bottom;
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        Visibility(
-          visible: visible && folded,
-          maintainState: true,
+        AnimatedBuilder(
+          animation: _ball,
+          builder: (context, child) => Visibility(
+            visible: _ball.value > 0,
+            maintainState: true,
+            child: IgnorePointer(
+              ignoring: !widget.showBall,
+              child: Opacity(opacity: _ball.value, child: child),
+            ),
+          ),
           child: Padding(
             padding: pad + const EdgeInsets.all(8),
             child: SessionMenuBall(
               key: ValueKey(landscape),
-              buttonKey: expandButtonKey,
+              buttonKey: SessionRail.expandButtonKey,
               landscape: landscape,
               onOpen: () => _setFolded(false),
             ),
           ),
         ),
-        if (expanded) ...[
+        if (expanded)
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
             onTap: () => _setFolded(true),
           ),
-          Positioned(
-            top: landscape ? 0 : null,
-            left: landscape ? null : 0,
-            right: 0,
-            bottom: 0,
-            child: TweenAnimationBuilder<double>(
+        Positioned(
+          top: landscape ? 0 : null,
+          left: landscape ? null : 0,
+          right: 0,
+          bottom: 0,
+          child: AnimatedBuilder(
+            animation: _rail,
+            builder: (context, child) {
+              final t = _rail.value;
+              if (t == 0) return const SizedBox.shrink();
+              final offset = extent * (1 - t);
+              return Transform.translate(
+                offset: landscape ? Offset(offset, 0) : Offset(0, offset),
+                child: AbsorbPointer(absorbing: !expanded, child: child),
+              );
+            },
+            child: SessionRailSwipe(
               key: ValueKey(landscape),
-              duration: OsmiumMotion.durationOr(context, OsmiumMotion.quick),
-              curve: Curves.easeOutCubic,
-              tween: Tween(begin: 0, end: 1),
-              builder: (context, t, child) => Transform.translate(
-                offset: landscape
-                    ? Offset(extent * (1 - t), 0)
-                    : Offset(0, extent * (1 - t)),
-                child: child,
-              ),
-              child: SessionRailSwipe(
-                landscape: landscape,
-                extent: extent,
-                targets: displayTargets,
-                onSwitch: onSwitchDisplay,
-                child: _DockedRailBody(
-                  isLandscape: landscape,
-                  screen: screen,
-                  pad: pad,
-                  actions: actions,
-                  onAction: (action) {
-                    OsmiumHaptics.selection();
-                    action.onTap();
-                  },
-                  onFold: () => _setFolded(true),
-                ),
+              landscape: landscape,
+              extent: extent,
+              targets: expanded ? widget.displayTargets : null,
+              onSwitch: widget.onSwitchDisplay,
+              child: _DockedRailBody(
+                isLandscape: landscape,
+                screen: screen,
+                pad: pad,
+                actions: widget.actions,
+                onAction: (action) {
+                  OsmiumHaptics.selection();
+                  action.onTap();
+                },
+                onFold: () => _setFolded(true),
               ),
             ),
           ),
-        ],
+        ),
       ],
     );
   }
