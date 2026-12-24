@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -25,13 +23,11 @@ class SessionRailAction {
   final bool active;
 }
 
-/// Floating session controls. Only the visible controls participate in hit
-/// testing; the rest of the viewport stays interactive.
+/// The original edge dock overlays the video. Its backdrop handles taps before
+/// the remote input layer sees them, including taps inside the safe margins.
 class SessionRail extends StatelessWidget {
-  // Reserved only by adjacent panels, never by the video or the keyboard.
-  static const double landscapeWidth = 82;
-  static const double portraitHeight = 74;
-  static const double _margin = 8;
+  static const double landscapeWidth = 76;
+  static const double portraitHeight = 60;
 
   static const Key railKey = ValueKey('session-rail');
   static const Key foldButtonKey = ValueKey('session-rail-fold');
@@ -65,20 +61,18 @@ class SessionRail extends StatelessWidget {
     final landscape = screen.width > screen.height;
     final pad = MediaQuery.paddingOf(context);
     final expanded = visible && !folded;
-    final align = landscape ? Alignment.centerRight : Alignment.bottomCenter;
-    final slide = landscape ? const Offset(1.2, 0) : const Offset(0, 1.2);
-    final duration = OsmiumMotion.durationOr(context, OsmiumMotion.quick);
+    final extent = landscape
+        ? landscapeWidth + pad.right
+        : portraitHeight + pad.bottom;
 
-    return Padding(
-      key: railKey,
-      padding: pad + const EdgeInsets.all(_margin),
-      child: Stack(
-        fit: StackFit.expand,
-        clipBehavior: Clip.none,
-        children: [
-          Visibility(
-            visible: visible && folded,
-            maintainState: true,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Visibility(
+          visible: visible && folded,
+          maintainState: true,
+          child: Padding(
+            padding: pad + const EdgeInsets.all(8),
             child: SessionMenuBall(
               key: ValueKey(landscape),
               buttonKey: expandButtonKey,
@@ -86,38 +80,175 @@ class SessionRail extends StatelessWidget {
               onOpen: () => _setFolded(false),
             ),
           ),
-          Align(
-            alignment: align,
-            child: IgnorePointer(
-              ignoring: !expanded,
-              child: AnimatedSwitcher(
-                duration: duration,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: slide,
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
+        ),
+        if (expanded) ...[
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: () => _setFolded(true),
+          ),
+          Positioned(
+            top: landscape ? 0 : null,
+            left: landscape ? null : 0,
+            right: 0,
+            bottom: 0,
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey(landscape),
+              duration: OsmiumMotion.durationOr(context, OsmiumMotion.quick),
+              curve: Curves.easeOutCubic,
+              tween: Tween(begin: 0, end: 1),
+              builder: (context, t, child) => Transform.translate(
+                offset: landscape
+                    ? Offset(extent * (1 - t), 0)
+                    : Offset(0, extent * (1 - t)),
+                child: child,
+              ),
+              child: SessionRailSwipe(
+                landscape: landscape,
+                extent: extent,
+                targets: displayTargets,
+                onSwitch: onSwitchDisplay,
+                child: _DockedRailBody(
+                  isLandscape: landscape,
+                  screen: screen,
+                  pad: pad,
+                  actions: actions,
+                  onAction: (action) {
+                    OsmiumHaptics.selection();
+                    action.onTap();
+                  },
+                  onFold: () => _setFolded(true),
                 ),
-                child: !expanded
-                    ? null
-                    : SessionRailSwipe(
-                        key: ValueKey(landscape),
-                        landscape: landscape,
-                        extent: landscape ? landscapeWidth : portraitHeight,
-                        targets: displayTargets,
-                        onSwitch: onSwitchDisplay,
-                        child: _RailSurface(
-                          landscape: landscape,
-                          actions: actions,
-                          onFold: () => _setFolded(true),
-                        ),
-                      ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _DockedRailBody extends StatelessWidget {
+  const _DockedRailBody({
+    required this.isLandscape,
+    required this.screen,
+    required this.pad,
+    required this.actions,
+    required this.onAction,
+    required this.onFold,
+  });
+
+  final bool isLandscape;
+  final Size screen;
+  final EdgeInsets pad;
+  final List<SessionRailAction> actions;
+  final ValueChanged<SessionRailAction> onAction;
+  final VoidCallback onFold;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: SessionRail.railKey,
+      width: isLandscape
+          ? SessionRail.landscapeWidth + pad.right
+          : screen.width,
+      height: isLandscape
+          ? screen.height
+          : SessionRail.portraitHeight + pad.bottom,
+      decoration: BoxDecoration(
+        color: OsmiumColors.sessionGlassRailFill,
+        border: isLandscape
+            ? const Border(
+                left: BorderSide(color: Color(0x18FFFFFF), width: 0.6),
+              )
+            : const Border(
+                top: BorderSide(color: Color(0x18FFFFFF), width: 0.6),
+              ),
+      ),
+      child: isLandscape ? _buildLandscape() : _buildPortrait(),
+    );
+  }
+
+  Widget _buildLandscape() {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(4, pad.top + 8, pad.right, pad.bottom + 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  primary: false,
+                  dragStartBehavior: DragStartBehavior.down,
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final action in actions)
+                          _RailButton(
+                            action: action,
+                            landscape: true,
+                            compact:
+                                constraints.maxHeight < actions.length * 60,
+                            onTap: () => onAction(action),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Center(
+            child: _RailPressable(
+              key: SessionRail.foldButtonKey,
+              onTap: onFold,
+              child: SizedBox(
+                width: 20,
+                height: 72,
+                child: Icon(
+                  Icons.keyboard_arrow_right_rounded,
+                  size: 20,
+                  color: Colors.white.withValues(alpha: 0.72),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPortrait() {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(pad.left + 4, 0, pad.right + 2, pad.bottom),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          for (final action in actions)
+            Expanded(
+              child: _RailButton(
+                action: action,
+                landscape: false,
+                onTap: () => onAction(action),
+              ),
+            ),
+          _RailPressable(
+            key: SessionRail.foldButtonKey,
+            onTap: onFold,
+            child: SizedBox(
+              width: 24,
+              height: SessionRail.portraitHeight,
+              child: Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 17,
+                color: Colors.white.withValues(alpha: 0.72),
               ),
             ),
           ),
@@ -127,129 +258,16 @@ class SessionRail extends StatelessWidget {
   }
 }
 
-class _RailSurface extends StatelessWidget {
-  const _RailSurface({
-    required this.landscape,
-    required this.actions,
-    required this.onFold,
-  });
-
-  final bool landscape;
-  final List<SessionRailAction> actions;
-  final VoidCallback onFold;
-
-  @override
-  Widget build(BuildContext context) {
-    final axis = landscape ? Axis.vertical : Axis.horizontal;
-    final cross =
-        (landscape ? SessionRail.landscapeWidth : SessionRail.portraitHeight) -
-        2 * SessionRail._margin;
-    return LayoutBuilder(
-      builder: (context, area) {
-        final limit = landscape ? area.maxHeight : area.maxWidth;
-        final closeExtent = math.min(limit, 48.0);
-        final available = limit - closeExtent;
-        final slot = (available / math.max(1, actions.length)).clamp(
-          44.0,
-          68.0,
-        );
-        final length = math.min(available, slot * actions.length) + closeExtent;
-        final compact =
-            slot < 57 || MediaQuery.textScalerOf(context).scale(11) > 15;
-        return SizedBox(
-          width: landscape ? cross : length,
-          height: landscape ? length : cross,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: OsmiumColors.sessionGlassRailFill,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: const Color(0x38FFFFFF)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x33000000),
-                  blurRadius: 16,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Flex(
-              direction: axis,
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      scrollDirection: axis,
-                      dragStartBehavior: DragStartBehavior.down,
-                      physics: const ClampingScrollPhysics(),
-                      child: Flex(
-                        direction: axis,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final action in actions)
-                            SizedBox(
-                              width: landscape ? cross : slot,
-                              height: landscape ? slot : cross,
-                              child: _RailButton(
-                                action: action,
-                                compact: compact,
-                                onTap: () {
-                                  OsmiumHaptics.selection();
-                                  action.onTap();
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Semantics(
-                  button: true,
-                  label: MaterialLocalizations.of(context).closeButtonTooltip,
-                  child: _RailPressable(
-                    key: SessionRail.foldButtonKey,
-                    onTap: onFold,
-                    child: SizedBox(
-                      width: landscape ? cross : closeExtent,
-                      height: landscape ? closeExtent : cross,
-                      child: Center(
-                        child: DecoratedBox(
-                          decoration: const BoxDecoration(
-                            color: Color(0x24FFFFFF),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Padding(
-                            padding: EdgeInsets.all(6),
-                            child: Icon(
-                              Icons.close_rounded,
-                              size: 20,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _RailButton extends StatelessWidget {
   const _RailButton({
     required this.action,
+    required this.landscape,
     required this.onTap,
     this.compact = false,
   });
 
   final SessionRailAction action;
+  final bool landscape;
   final VoidCallback onTap;
   final bool compact;
 
@@ -262,7 +280,10 @@ class _RailButton extends StatelessWidget {
       onTap: onTap,
       onLongPress: action.onLongPress,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+        padding: EdgeInsets.symmetric(
+          horizontal: landscape ? 2 : 4,
+          vertical: landscape ? 8 : 5,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -277,7 +298,7 @@ class _RailButton extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 action.label,
-                maxLines: 1,
+                maxLines: landscape ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -287,7 +308,7 @@ class _RailButton extends StatelessWidget {
                   height: 1.2,
                   color: action.active
                       ? OsmiumColors.accentOnGlass
-                      : Colors.white.withValues(alpha: 0.93),
+                      : Colors.white.withValues(alpha: 0.80),
                 ),
               ),
             ],

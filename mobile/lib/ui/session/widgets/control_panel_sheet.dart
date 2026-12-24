@@ -131,11 +131,11 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       } else {
         _slide.forward();
       }
-    } else if (OsmiumMotion.reduced(context)) {
-      setState(() => _dragExtent = 0);
-      _slide.value = 0;
     } else {
-      _slide.reverse();
+      // Relinquish the whole hit area before the rail comes back.
+      _dragSpring.stop();
+      _dragExtent = 0;
+      _slide.value = 0;
     }
   }
 

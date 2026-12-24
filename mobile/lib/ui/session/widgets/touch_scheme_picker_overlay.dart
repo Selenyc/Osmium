@@ -127,11 +127,7 @@ class _TouchSchemePickerOverlayState extends State<TouchSchemePickerOverlay>
         }
       } else {
         _searchFocus.unfocus();
-        if (OsmiumMotion.reduced(context)) {
-          _fade.value = 0;
-        } else {
-          _fade.reverse();
-        }
+        _fade.value = 0;
       }
     }
   }
@@ -406,9 +402,11 @@ class _TouchSchemePickerOverlayState extends State<TouchSchemePickerOverlay>
       animation: _fade,
       builder: (context, child) {
         final t = _fade.value.clamp(0.0, 1.0);
-        if (t <= 0) return const SizedBox.shrink();
-        return IgnorePointer(
-          ignoring: t < 0.05,
+        if (!widget.visible) return const SizedBox.shrink();
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: widget.onClose,
           child: Opacity(opacity: t, child: child),
         );
       },

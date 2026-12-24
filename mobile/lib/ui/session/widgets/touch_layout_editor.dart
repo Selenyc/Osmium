@@ -16,7 +16,6 @@ import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/services/storage/touch_layout_store.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
-import 'package:osmium_mobile/ui/session/widgets/session_rail.dart';
 import 'package:osmium_mobile/ui/session/widgets/touch_binding_palette.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 
@@ -154,10 +153,8 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet>
         } else {
           _slide.forward();
         }
-      } else if (OsmiumMotion.reduced(context)) {
-        _slide.value = 0;
       } else {
-        _slide.reverse();
+        _slide.value = 0;
       }
     }
     final syncEnded = oldWidget.syncBusy && !widget.syncBusy;
@@ -469,18 +466,14 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet>
     final size = MediaQuery.sizeOf(context);
     final pad = MediaQuery.paddingOf(context);
     final isLandscape = size.width > size.height;
-    // The rail is always docked while the editor is open, so the panel parks
-    // flush against its inner edge and needs no other gap.
-    final railInset = isLandscape
-        ? SessionRail.landscapeWidth + pad.right
-        : SessionRail.portraitHeight + pad.bottom;
+    final safeEdge = isLandscape ? pad.right : pad.bottom;
     final panelWidth = math.min(
       348.0,
-      math.max(240.0, size.width - railInset - 40),
+      math.max(240.0, size.width - safeEdge - 40),
     );
     final portraitMaxHeight = math.min(
       size.height * 0.72,
-      math.max(200.0, size.height - railInset - pad.top - 16),
+      math.max(200.0, size.height - safeEdge - pad.top - 16),
     );
     final extent = isLandscape ? panelWidth : portraitMaxHeight;
 
@@ -498,8 +491,8 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet>
           ignoring: t < 0.02,
           child: Padding(
             padding: EdgeInsets.only(
-              right: isLandscape ? railInset : 0,
-              bottom: isLandscape ? 0 : railInset,
+              right: isLandscape ? safeEdge : 0,
+              bottom: isLandscape ? 0 : safeEdge,
             ),
             child: ClipRect(
               child: Align(

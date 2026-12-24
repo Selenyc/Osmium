@@ -11,7 +11,6 @@ import 'package:osmium_mobile/services/session/port_mapping_client.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/storage/port_mapping_store.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
-import 'package:osmium_mobile/ui/session/widgets/session_rail.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
@@ -82,10 +81,8 @@ class _PortMappingPanelState extends State<PortMappingPanel>
       } else {
         _slide.forward();
       }
-    } else if (OsmiumMotion.reduced(context)) {
-      _slide.value = 0;
     } else {
-      _slide.reverse();
+      _slide.value = 0;
     }
   }
 
@@ -172,16 +169,14 @@ class _PortMappingPanelState extends State<PortMappingPanel>
     final size = MediaQuery.sizeOf(context);
     final pad = MediaQuery.paddingOf(context);
     final isLandscape = size.width > size.height;
-    final railInset = isLandscape
-        ? SessionRail.landscapeWidth + pad.right
-        : SessionRail.portraitHeight + pad.bottom;
+    final safeEdge = isLandscape ? pad.right : pad.bottom;
     final panelWidth = math.min(
       348.0,
-      math.max(240.0, size.width - railInset - 40),
+      math.max(240.0, size.width - safeEdge - 40),
     );
     final portraitMaxHeight = math.min(
       size.height * 0.72,
-      math.max(200.0, size.height - railInset - pad.top - 16),
+      math.max(200.0, size.height - safeEdge - pad.top - 16),
     );
     final extent = isLandscape ? panelWidth : portraitMaxHeight;
 
@@ -211,8 +206,8 @@ class _PortMappingPanelState extends State<PortMappingPanel>
               Positioned(
                 top: 0,
                 left: 0,
-                right: isLandscape ? railInset : 0,
-                bottom: isLandscape ? 0 : railInset,
+                right: isLandscape ? safeEdge : 0,
+                bottom: isLandscape ? 0 : safeEdge,
                 child: ClipRect(
                   child: Align(
                     alignment: isLandscape

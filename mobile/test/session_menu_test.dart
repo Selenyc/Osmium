@@ -4,16 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_mobile/core/models/host_status.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/engine/osmium_engine.dart';
 import 'package:osmium_mobile/services/engine/platform_bridge.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
+import 'package:osmium_mobile/ui/session/widgets/control_panel_sheet.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_rail.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_view.dart';
 import 'package:osmium_mobile/ui/session/widgets/touch_control_layer.dart';
+import 'package:osmium_mobile/ui/session/widgets/touch_scheme_picker_overlay.dart';
 import 'package:osmium_mobile/ui/session/widgets/virtual_keyboard_overlay.dart';
 
 class _Engine extends Fake implements OsmiumEngine {
@@ -62,6 +65,8 @@ Future<void> _showSession(WidgetTester tester, Size size) async {
     session.dispose();
   });
   var panel = false;
+  var picker = false;
+  var ports = false;
   var keyboard = KeyboardOverlayMode.none;
   await tester.pumpWidget(
     MaterialApp(
@@ -76,28 +81,56 @@ Future<void> _showSession(WidgetTester tester, Size size) async {
         child: Scaffold(
           resizeToAvoidBottomInset: false,
           body: StatefulBuilder(
-            builder: (context, update) => SessionView(
-              controller: session,
-              signals: signals,
-              settings: session.settings,
-              panelOpen: panel,
-              keyboardMode: keyboard,
-              onOpenPanel: () => update(() => panel = true),
-              onClosePanel: () => update(() => panel = false),
-              onToggleControlMode: () {},
-              onKeyboardModeChanged: (mode) => update(() => keyboard = mode),
-              onSettingsChanged: (_) {},
-              touchButtons: const [],
-              touchEnabled: false,
-              touchGameMode: false,
-              touchEditing: false,
-              onTouchButtonsChanged: (_) {},
-              onTouchEditingChanged: (_) {},
-              onOpenTouchEditor: () {},
-              onSelectTouchButton: (_) {},
-              onOpenTouchSchemePicker: () {},
-              onDisconnect: () {},
-              onRetry: () {},
+            builder: (context, update) => Stack(
+              fit: StackFit.expand,
+              children: [
+                SessionView(
+                  controller: session,
+                  signals: signals,
+                  settings: session.settings.copyWith(autoShowIme: true),
+                  panelOpen: panel,
+                  keyboardMode: keyboard,
+                  portMappingOpen: ports,
+                  onOpenPortMapping: () => update(() {
+                    panel = false;
+                    ports = true;
+                  }),
+                  onClosePortMapping: () => update(() => ports = false),
+                  onOpenPanel: () => update(() => panel = true),
+                  onClosePanel: () => update(() => panel = false),
+                  onToggleControlMode: () {},
+                  onKeyboardModeChanged: (mode) =>
+                      update(() => keyboard = mode),
+                  onSettingsChanged: (_) {},
+                  touchButtons: const [],
+                  touchEnabled: false,
+                  touchGameMode: false,
+                  touchEditing: false,
+                  onTouchButtonsChanged: (_) {},
+                  onTouchEditingChanged: (_) {},
+                  onOpenTouchEditor: () {},
+                  onSelectTouchButton: (_) {},
+                  touchSchemePickerOpen: picker,
+                  onOpenTouchSchemePicker: () => update(() {
+                    panel = false;
+                    picker = true;
+                  }),
+                  onDisconnect: () {},
+                  onRetry: () {},
+                ),
+                TouchSchemePickerOverlay(
+                  visible: picker,
+                  presets: const [],
+                  activeId: '',
+                  enabled: false,
+                  onSelectPreset: (_) {},
+                  onChanged: (_, _, {enabled, gameMode}) async => true,
+                  onOpenEditor: () {},
+                  onStartEditing: () {},
+                  onEditNewPreset: () {},
+                  onClose: () => update(() => picker = false),
+                ),
+              ],
             ),
           ),
         ),
@@ -186,18 +219,23 @@ void main() {
     expect(display, 2);
     expect(taps, 0);
     await tester.tapAt(const Offset(80, 80));
-    expect(taps, 1);
+    await tester.pumpAndSettle();
+    expect(taps, 0);
+    expect(folded, isTrue);
+    expect(tester.getCenter(_open), origin + delta);
+    await tester.tap(_open);
+    await tester.pumpAndSettle();
     await tester.tap(_close);
     await tester.pumpAndSettle();
     expect(tester.getCenter(_open), origin + delta);
-    expect(taps, 1);
+    expect(taps, 0);
     await tester.tapAt(origin);
-    expect(taps, 2);
+    expect(taps, 1);
     refresh(() => visible = false);
     await tester.pumpAndSettle();
     expect(_open, findsNothing);
     await tester.tapAt(origin + delta);
-    expect(taps, 3);
+    expect(taps, 2);
   });
 
   testWidgets(
@@ -245,7 +283,7 @@ void main() {
     },
   );
 
-  testWidgets('PC keyboard stays put when the rail closes and reopens', (
+  testWidgets('manually opened keyboard returns to the rail on outside tap', (
     tester,
   ) async {
     await _showSession(tester, const Size(1024, 768));
@@ -254,22 +292,138 @@ void main() {
     await tester.longPress(find.byIcon(Icons.keyboard_alt_outlined));
     await tester.pumpAndSettle();
     final keyboard = find.byType(VirtualKeyboardOverlay);
-    final keyboardBounds = tester.getRect(keyboard);
-    final frame = tester.getRect(find.byType(Texture));
     final cover = tester.widget<VirtualKeyboardOverlay>(keyboard).cover!;
-    final height = cover.value.height;
-    expect(height, greaterThan(0));
-    await tester.tap(_close);
+    expect(cover.value.height, greaterThan(0));
+    expect(_open, findsNothing);
+    expect(_close, findsNothing);
+    await tester.tapAt(const Offset(90, 56));
     await tester.pumpAndSettle();
-    expect(tester.getRect(_open).bottom, lessThanOrEqualTo(768 - height));
-    expect(tester.getRect(keyboard), keyboardBounds);
-    expect(cover.value.height, height);
-    expect(tester.getRect(find.byType(Texture)), frame);
+    expect(cover.value.height, 0);
+    expect(_close, findsOneWidget);
+    await tester.tapAt(const Offset(90, 56));
+    await tester.pumpAndSettle();
+    expect(_open, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('two quick outside taps dismiss one layer each, even at edges', (
+    tester,
+  ) async {
+    tester.view.padding = const FakeViewPadding(left: 36, top: 24);
+    await _showSession(tester, const Size(900, 520));
+    final position = tester.getCenter(_open);
     await tester.tap(_open);
     await tester.pumpAndSettle();
-    expect(tester.getRect(keyboard), keyboardBounds);
-    expect(cover.value.height, height);
-    expect(tester.getRect(find.byType(Texture)), frame);
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pump();
+    const corner = Offset(4, 8);
+    await tester.tapAt(corner);
+    await tester.pump();
+    expect(
+      tester.widget<SessionView>(find.byType(SessionView)).panelOpen,
+      isFalse,
+    );
+    await tester.tapAt(corner);
+    await tester.pumpAndSettle();
+    expect(_close, findsNothing);
+    expect(tester.getCenter(_open), position);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('scheme picker and port mapping return to the same rail', (
+    tester,
+  ) async {
+    await _showSession(tester, const Size(1024, 768));
+    final session = find.byType(SessionView);
+    final touch = find.byType(TouchControlLayer);
+    bool enabled() => tester.widget<TouchControlLayer>(touch).gesturesEnabled;
+    expect(enabled(), isTrue);
+    await tester.tap(_open);
+    await tester.pumpAndSettle();
+    expect(enabled(), isFalse);
+    await tester.tap(find.byIcon(Icons.gamepad_outlined));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SessionView>(session).touchSchemePickerOpen, isTrue);
+    expect(_open, findsNothing);
+    expect(_close, findsNothing);
+    await tester.tapAt(const Offset(72, 460));
+    await tester.pumpAndSettle();
+    expect(_close, findsOneWidget);
+    expect(enabled(), isFalse);
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pumpAndSettle();
+    tester.widget<SessionView>(session).onOpenPortMapping!();
+    await tester.pumpAndSettle();
+    expect(tester.widget<SessionView>(session).portMappingOpen, isTrue);
+    expect(_open, findsNothing);
+    expect(_close, findsNothing);
+    await tester.tapAt(const Offset(60, 42));
+    await tester.pumpAndSettle();
+    expect(_close, findsOneWidget);
+    await tester.tapAt(const Offset(60, 42));
+    await tester.pumpAndSettle();
+    expect(_open, findsOneWidget);
+    expect(enabled(), isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('host text focus can still raise the keyboard without a menu', (
+    tester,
+  ) async {
+    await _showSession(tester, const Size(1024, 768));
+    final current = find.byType(SessionView);
+    final focus = tester.widget<SessionView>(current).signals.textFocus;
+    focus.value = const HostTextFocus(active: true, serial: 1);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SessionView>(current).keyboardMode,
+      KeyboardOverlayMode.systemIme,
+    );
+    expect(_open, findsOneWidget);
+    expect(
+      tester
+          .widget<TouchControlLayer>(find.byType(TouchControlLayer))
+          .gesturesEnabled,
+      isTrue,
+    );
+    focus.value = HostTextFocus.none;
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SessionView>(current).keyboardMode,
+      KeyboardOverlayMode.none,
+    );
+    expect(_open, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('rotating with Controls open returns to the bottom rail', (
+    tester,
+  ) async {
+    await _showSession(tester, const Size(960, 600));
+    await tester.tap(_open);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(600, 960);
+    await tester.pumpAndSettle();
+    expect(_open, findsNothing);
+    expect(_close, findsNothing);
+    expect(
+      tester
+          .widget<ControlPanelSheet>(find.byType(ControlPanelSheet))
+          .railInset,
+      0,
+    );
+    await tester.tapAt(const Offset(36, 32));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byKey(SessionRail.railKey)),
+      const Rect.fromLTWH(0, 900, 600, 60),
+    );
+    await tester.tapAt(const Offset(36, 32));
+    await tester.pumpAndSettle();
+    expect(_open, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -332,10 +486,29 @@ void main() {
       fixed();
       await tester.pumpAndSettle();
       fixed();
+      final wide = size.width > size.height;
+      final rail = tester.getRect(find.byKey(SessionRail.railKey));
+      expect(rail.right, size.width);
+      expect(rail.bottom, size.height);
+      expect(rail.width, wide ? 76 : size.width);
+      expect(rail.height, wide ? size.height : 60);
       await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 45));
+      expect(_close.hitTestable(), findsNothing);
       await tester.pumpAndSettle();
       fixed();
-      await tester.tap(_close);
+      final controls = find.byType(ControlPanelSheet);
+      expect(tester.widget<ControlPanelSheet>(controls).visible, isTrue);
+      expect(_open, findsNothing);
+      expect(_close, findsNothing);
+      await tester.tapAt(const Offset(48, 40));
+      await tester.pumpAndSettle();
+      fixed();
+      expect(tester.widget<ControlPanelSheet>(controls).visible, isFalse);
+      expect(_open, findsNothing);
+      expect(_close, findsOneWidget);
+      await tester.tapAt(const Offset(48, 40));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       fixed();

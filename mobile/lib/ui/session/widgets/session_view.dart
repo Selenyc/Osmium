@@ -140,6 +140,16 @@ class _SessionViewState extends State<SessionView>
   final GlobalKey _precisionDockBoundsKey = GlobalKey();
   late bool _railFolded = widget.initialRailFolded;
   int _phoneImeRequest = 0;
+  bool _keyboardFromMenu = false;
+
+  bool get _menuPageOpen =>
+      widget.panelOpen ||
+      widget.portMappingOpen ||
+      widget.touchEditorOpen ||
+      widget.touchSchemePickerOpen ||
+      (_keyboardFromMenu &&
+          !widget.controller.viewOnlyLocked &&
+          widget.keyboardMode != KeyboardOverlayMode.none);
 
   // The last host focus the IME came up for, and whether the IME is up only
   // because of it (so focus leaving may take it down again).
@@ -255,11 +265,13 @@ class _SessionViewState extends State<SessionView>
         });
       }
     }
-    final panelOpened = widget.panelOpen && !oldWidget.panelOpen;
+    if (widget.keyboardMode == KeyboardOverlayMode.none) {
+      _keyboardFromMenu = false;
+    }
     // Dragging the layout puts its Apply action in the rail, which only helps
     // if the rail is actually unfolded.
     final startedEditing = widget.touchEditing && !oldWidget.touchEditing;
-    if (_railFolded && (panelOpened || startedEditing)) {
+    if (_railFolded && (_menuPageOpen || startedEditing)) {
       _railFolded = false;
     }
   }
@@ -290,11 +302,7 @@ class _SessionViewState extends State<SessionView>
   }
 
   void _setRailFolded(bool folded) {
-    if (folded && widget.panelOpen) widget.onClosePanel();
-    // The editor has no in-panel close button, so folding the rail must not
-    // leave it floating with no way back.
-    if (folded && widget.touchEditorOpen) widget.onCloseTouchEditor?.call();
-    if (folded && widget.portMappingOpen) widget.onClosePortMapping?.call();
+    if (folded && _menuPageOpen) return;
     if (_railFolded == folded) return;
     setState(() => _railFolded = folded);
   }
@@ -303,6 +311,7 @@ class _SessionViewState extends State<SessionView>
     final controller = widget.controller;
     final host = controller.hostStatus;
     if (_railFolded ||
+        _menuPageOpen ||
         !_currentRoute ||
         controller.phase != SessionPhase.streaming ||
         !controller.hasReceivedFirstFrame ||
@@ -393,7 +402,7 @@ class _SessionViewState extends State<SessionView>
       if (focus.serial == _raisedForSerial) return;
       _raisedForSerial = focus.serial;
       if (widget.keyboardMode != KeyboardOverlayMode.none ||
-          widget.panelOpen ||
+          _menuPageOpen ||
           widget.signals.phase.value != SessionPhase.streaming) {
         return;
       }
@@ -409,6 +418,12 @@ class _SessionViewState extends State<SessionView>
         }
       });
     }
+  }
+
+  void _openMenuKeyboard(KeyboardOverlayMode mode) {
+    // An IME raised automatically by a host text field is not a menu page.
+    _keyboardFromMenu = mode != KeyboardOverlayMode.none;
+    _setKeyboardMode(mode);
   }
 
   void _setKeyboardMode(KeyboardOverlayMode mode) {
@@ -449,15 +464,13 @@ class _SessionViewState extends State<SessionView>
         ? KeyboardOverlayMode.none
         : widget.keyboardMode;
     final phoneIme = keyboardMode.usesPhoneIme;
-    final sessionInputEnabled =
-        phase == SessionPhase.streaming &&
-        _currentRoute &&
-        !widget.controller.viewOnly &&
-        !widget.panelOpen &&
-        !widget.portMappingOpen &&
-        !widget.touchSchemePickerOpen;
-    final railVisible = phase == SessionPhase.streaming;
+    final streaming = phase == SessionPhase.streaming;
+    final menuPage = _menuPageOpen;
+    final railVisible = streaming && !menuPage;
     final railExpanded = railVisible && !_railFolded;
+    final menuActive = railExpanded || menuPage;
+    final sessionInputEnabled =
+        streaming && _currentRoute && !widget.controller.viewOnly && !menuActive;
 
     final railRightInset = railExpanded && isLandscape
         ? SessionRail.landscapeWidth
@@ -465,11 +478,10 @@ class _SessionViewState extends State<SessionView>
     final railBottomInset = railExpanded && !isLandscape
         ? SessionRail.portraitHeight
         : 0.0;
-    // A closing sheet must not jump across the menu gap mid-animation.
-    final panelInset = isLandscape
-        ? SessionRail.landscapeWidth + pad.right
-        : SessionRail.portraitHeight + pad.bottom;
-    final railExtent = railExpanded ? panelInset : 0.0;
+    final safeEdge = isLandscape ? pad.right : pad.bottom;
+    final railExtent = railExpanded
+        ? safeEdge + (isLandscape ? railRightInset : railBottomInset)
+        : 0.0;
 
     // The session glass is always dark; Miuix switches, sliders and glass
     // rows must draw for it whatever the app theme is.
@@ -510,8 +522,9 @@ class _SessionViewState extends State<SessionView>
                 onUserInteraction: () {},
                 keyboardCover: _keyboardCover,
                 gesturesEnabled:
-                    phase == SessionPhase.streaming &&
+                    streaming &&
                     _currentRoute &&
+                    !menuActive &&
                     !widget.touchEditing,
                 inputOverlayBuilder: phoneIme || viewOnlyLocked
                     ? null
@@ -598,14 +611,32 @@ class _SessionViewState extends State<SessionView>
               ),
             ),
 
-          // Only secondary controls make room for the menu.
+          // Catch outside taps from the very first frame. The layout editor
+          // sits above this view and a manually raised keyboard sits below the
+          // hidden rail. Neither should pass a dismissal to the host.
+          if (menuPage && !widget.touchSchemePickerOpen)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: () {
+                if (widget.touchEditorOpen) {
+                  widget.onCloseTouchEditor?.call();
+                } else if (widget.portMappingOpen) {
+                  widget.onClosePortMapping?.call();
+                } else if (widget.panelOpen) {
+                  widget.onClosePanel();
+                } else if (_keyboardFromMenu) {
+                  _setKeyboardMode(KeyboardOverlayMode.none);
+                }
+              },
+            ),
           if (!phoneIme)
             RepaintBoundary(
               child: ControlPanelSheet(
                 controller: widget.controller,
                 signals: widget.signals,
                 settings: settings,
-                railInset: panelInset,
+                railInset: safeEdge,
                 visible: widget.panelOpen,
                 touchEnabled: widget.touchEnabled,
                 activeTouchPresetName: widget.activeTouchPresetName,
@@ -617,7 +648,7 @@ class _SessionViewState extends State<SessionView>
                     widget.onChangeExtendedDisplayResolution,
                 onToggleExtendedDisplayOrientation:
                     widget.onToggleExtendedDisplayOrientation,
-                onOpenKeyboard: _setKeyboardMode,
+                onOpenKeyboard: _openMenuKeyboard,
                 onClose: widget.onClosePanel,
                 onDisconnect: widget.onDisconnect,
                 onOpenPortMapping: widget.onOpenPortMapping,
@@ -660,10 +691,7 @@ class _SessionViewState extends State<SessionView>
                     SessionRailAction(
                       icon: Icons.tune_rounded,
                       label: context.l10n.controls,
-                      active: widget.panelOpen || widget.portMappingOpen,
-                      onTap: widget.panelOpen
-                          ? widget.onClosePanel
-                          : widget.onOpenPanel,
+                      onTap: widget.onOpenPanel,
                     ),
                     if (!viewOnlyLocked) ...[
                       SessionRailAction(
@@ -700,26 +728,20 @@ class _SessionViewState extends State<SessionView>
                     SessionRailAction(
                       icon: Icons.tune_rounded,
                       label: context.l10n.controls,
-                      active:
-                          widget.panelOpen ||
-                          widget.portMappingOpen ||
-                          widget.touchEditorOpen,
-                      onTap: widget.panelOpen
-                          ? widget.onClosePanel
-                          : widget.onOpenPanel,
+                      onTap: widget.onOpenPanel,
                     ),
                     if (!viewOnlyLocked) ...[
                       SessionRailAction(
                         icon: Icons.keyboard_alt_outlined,
                         label: context.l10n.keyboard,
                         active: keyboardMode != KeyboardOverlayMode.none,
-                        onTap: () => _setKeyboardMode(
+                        onTap: () => _openMenuKeyboard(
                           keyboardMode == KeyboardOverlayMode.none
                               ? KeyboardOverlayMode.systemIme
                               : KeyboardOverlayMode.none,
                         ),
                         onLongPress: () =>
-                            _setKeyboardMode(KeyboardOverlayMode.pcFull),
+                            _openMenuKeyboard(KeyboardOverlayMode.pcFull),
                       ),
                       if (widget.onOpenTouchSchemePicker != null)
                         SessionRailAction(
@@ -729,9 +751,7 @@ class _SessionViewState extends State<SessionView>
                                   'zh'
                               ? '操控方案'
                               : 'Schemes',
-                          active:
-                              widget.touchSchemePickerOpen ||
-                              widget.touchEnabled,
+                          active: widget.touchEnabled,
                           onTap: widget.onOpenTouchSchemePicker!,
                         ),
                       SessionRailAction(
